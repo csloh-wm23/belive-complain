@@ -491,6 +491,12 @@ class SupportAI:
           'MEDIUM means MODERATE, a service problem needing investigation, repeated unsuccessful help or a staff action without immediate danger. '
           'HIGH or CRITICAL means HIGH, an urgent safety/security risk. Do not lower a level to make automation possible. '
           'For MODERATE cases still prepare useful safe assistance for staff review; only SIMPLE replies may be sent automatically.')
+        if context.get('public_continuation'):
+            triage_instruction += (
+                ' This is a verified same-author follow-up within an existing public complaint. '
+                'Use original_public_report and earlier public_followups to understand short answers, device details and repeated problems. '
+                'The current case.description is the latest customer reply. Quote evidence only from this current description or case.title. '
+                'A model number, error code or request for an update can continue the existing complaint; do not treat missing repeated context as unrelated content.')
         for attempt in range(2):
             instruction = triage_instruction
             if attempt:

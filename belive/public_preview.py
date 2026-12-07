@@ -26,7 +26,8 @@ def fingerprint(inputs):
 def is_current(case, followups=()):
     preview = case.get('public_reply_preview') or {}
     return bool(
-        preview.get('format_version') == VERSION
+        not case.get('public_followup_assessment_pending')
+        and preview.get('format_version') == VERSION
         and case.get('source_versions')
         and preview.get('source_version') == case['source_versions'][-1]
         and preview.get('input_fingerprint') == fingerprint(context(case, followups))

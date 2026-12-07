@@ -403,6 +403,7 @@ class Service:
             if risk(text):
                 case['severity']='CRITICAL'
                 self.handoff(db,case,'Customer follow-up reports a potential immediate safety risk')
+            case['public_followup_assessment_pending']=True
             case['revision']+=1;case['updated_at']=now();self.store.put(db,'case',case)
             return {'id':case['id'],'followup_id':item['id'],'revision':case['revision']}
         if name=='maintenance_progress':
@@ -763,9 +764,11 @@ class Service:
 
     def prepare_public_preview(self, case_id, revision, actor):
         from belive import public_preview, public_diagnostics
+        from belive.public_followup_jobs import blocked
         with self.lock, self.store.connect() as db:
             case = self.store.get(db, 'case', case_id)
             require(case['revision'] == revision, 'Case changed. Refresh it before preparing a preview.')
+            require(not blocked(case), 'The latest customer reply must be assessed before preparing a new draft.')
             require(case['entrypoint'] == 'PUBLIC_SOURCE' and case['platform'] in {'GOOGLE', 'FACEBOOK', 'THREADS'},
                     'Choose a public platform complaint')
             assessment = case.get('analysis') or {}

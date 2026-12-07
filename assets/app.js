@@ -114,6 +114,8 @@ function sourceScanSummary(source){
         const counts=[`${source.last_new_count} new or changed cases`];
         if(typeof source.last_seen_count==='number')counts.push(`${source.last_seen_count} items seen`);
         if(source.last_deferred_count>0)counts.push(`${source.last_deferred_count} queued for next check`);
+        if(source.last_followup_count>0)counts.push(`${source.last_followup_count} customer replies added to existing cases`);
+        if(['FAILED','PARTIAL'].includes(source.followup_status))counts.push('Some customer follow-ups need another check; initial collection retained');
         return counts.join(' · ')+' · '+checkedAt;
     }
     return `${source.last_count??0} items checked · ${checkedAt}`;
@@ -260,13 +262,15 @@ function openLinkedCase(){
 let caseEdited=false;
 $('caseDetail').addEventListener('input',()=>{caseEdited=true;});
 function openCase(id){const wa=data.whatsapp?.threads?.find(t=>t.case_id===id);if(wa){navigate('whatsapp');window.dispatchEvent(new CustomEvent('belive:whatsapp-open',{detail:wa.id}));return;}selected=id;renderDetail();$('caseDialog').showModal();}
+function caseIsTerminal(c){return ['CLOSED','VERIFIED','ANSWERED','SKIPPED'].includes(c?.status);}
 function assessmentPending(c,snapshot=data){
-    return c && ((snapshot.tasks||[]).includes('ai-'+c.id) ||
+    return c && !caseIsTerminal(c) && ((snapshot.tasks||[]).includes('ai-'+c.id) ||
+        (c.public_followup_assessment_pending&&!c.automation_paused&&c.public_followup_assessment?.status!=='FAILED') ||
         (!c.analysis&&!['HIGH','CRITICAL'].includes(c.severity)&&
             (['AI_PENDING','AWAITING_CONTACT'].includes(c.status)||c.ai_assistance_pending)));
 }
-function publicDraftPending(c){return Boolean(c&&['QUEUED','RUNNING'].includes(c.public_reply_job?.status));}
-function caseWorkState(c){return JSON.stringify([Boolean(assessmentPending(c)),c?.public_reply_job?.status,c?.public_reply_job?.current_input,c?.public_reply_job?.error]);}
+function publicDraftPending(c){return Boolean(c&&!caseIsTerminal(c)&&((c.public_followup_assessment_pending&&!c.automation_paused&&c.public_followup_assessment?.status!=='FAILED')||['QUEUED','RUNNING'].includes(c.public_reply_job?.status)));}
+function caseWorkState(c){return JSON.stringify([Boolean(assessmentPending(c)),c?.public_reply_job?.status,c?.public_reply_job?.current_input,c?.public_reply_job?.error,c?.public_followup_assessment_pending,c?.public_followup_assessment?.status,c?.public_followup_latest_id]);}
 function complaintNextStep(c){
     if(c.test_only)return 'Inspect the assessment and draft below. This is an own-account test; its AI reply cannot be posted or saved as a customer lesson.';
     if(c.entrypoint==='PUBLIC_SOURCE'&&!['CLOSED','SKIPPED','VERIFIED','ANSWERED'].includes(c.status)){
@@ -293,7 +297,7 @@ function complaintNextStep(c){
     };
     return steps[c.status]||'Review the conversation and the latest case activity.';
 }
-const caseActivityLabels = {ACKNOWLEDGE:'Staff took ownership', ESCALATED:'Escalated after waiting for staff',PUBLIC_FOLLOWUP_RECORDED:'Customer follow-up recorded'};
+const caseActivityLabels = {ACKNOWLEDGE:'Staff took ownership', ESCALATED:'Escalated after waiting for staff',PUBLIC_FOLLOWUP_RECORDED:'Customer follow-up recorded',PUBLIC_FOLLOWUP_COLLECTED:'Customer reply collected automatically',PUBLIC_FOLLOWUP_UPDATED:'Edited customer reply collected',PUBLIC_SOURCE_AUTHOR_CONFIRMED:'Original author and thread confirmed',PUBLIC_FOLLOWUP_REOPENED:'Customer reply reopened this complaint',PUBLIC_FOLLOWUP_RETAINED_CLOSED:'Reply saved without reopening the case',PUBLIC_FOLLOWUP_ASSESSMENT_COMPLETED:'Latest customer reply checked',PUBLIC_FOLLOWUP_ASSESSMENT_FAILED:'Latest reply needs staff review',PUBLIC_FOLLOWUP_ASSESSMENT_STALE:'A newer customer reply needs assessment'};
 function renderDetail(keepAssessmentOpen=false){
 const c=data.cases.find(c=>c.id===selected);if(!c)return;
 caseEdited=false;
@@ -303,7 +307,8 @@ const exampleIds=c.analysis?.learning_used?.example_ids||[];
 const approvedReplies=(data.examples||[]).filter(example=>exampleIds.includes(example.id));
 const publicSource=!c.tenant_id&&c.entrypoint==='PUBLIC_SOURCE'&&['GOOGLE','FACEBOOK','THREADS'].includes(c.platform);
 const preview=c.public_reply_preview?.source_version===c.source_versions.at(-1)?c.public_reply_preview:null;
-const previewCurrent=Boolean(preview&&c.public_preview_current);
+const followupPending=Boolean(c.public_followup_assessment_pending&&!caseIsTerminal(c)),followupAssessment=c.public_followup_assessment||{};
+const previewCurrent=Boolean(preview&&c.public_preview_current&&!followupPending);
 const canPreview=active&&c.status!=='VERIFIED'&&c.analysis?.report_type==='COMPLAINT'
     &&c.analysis.relevance==='SUPPORT'&&!c.analysis.uncertainty;
 const draftJob=c.public_reply_job||{},draftPending=publicDraftPending(c);
@@ -351,14 +356,15 @@ ${!checking&&active&&!['HIGH','CRITICAL'].includes(c.severity)&&!['FOLLOW_UP','V
 <details class="case-section" id="caseSourceEvidence"><summary>Source evidence and activity</summary><p>${esc(c.description)}</p><p>Platform ${esc(c.platform)} · Saved versions ${esc(c.source_versions.join(', '))}</p>${c.platform==='GOOGLE'&&c.entrypoint==='PUBLIC_SOURCE'?`<label>Individual Google review link<input id="caseReviewLink" type="url" maxlength="2000" value="${esc(c.review_url||'')}"></label><p class="muted">In Google Maps, select Share on the review itself and copy its link.</p><button type="button" data-save-review-link>Save review link</button>`:''}${c.analysis?`<p>Exact source quote: ${esc(c.analysis.evidence)}</p>`:''}${(c.analysis?.record_refs||[]).map(r=>`<p><b>${esc(r.id)} · v${r.version}</b> ${esc(r.source)}<br>${esc(r.text)}</p>`).join('')}${(c.activity||[]).map(a=>`<p><b>${esc(caseActivityLabels[a.action] ?? a.action)}</b> · ${esc(new Date(a.created_at).toLocaleString())}<br>${esc(a.detail)}</p>`).join('')}</details>
 ${publicSource?`<section class="case-section"><h3>Public reply</h3>
        <p class="muted">${c.test_only?'Hermes prepares this test draft automatically after assessment. You can inspect it here; sending is disabled for own-account test cases.':`Hermes prepares the draft automatically after assessment. Read or edit it, then press Send reply to post to the original ${esc(platformName)} item.`}</p>
+       ${followupPending?`<p class="${followupAssessment.status==='FAILED'?'error':'verification'}" role="status">${followupAssessment.status==='FAILED'?esc(followupAssessment.error||'The latest reply needs staff review. Retry its AI assessment above.'):c.automation_paused?'The customer reply is saved. Automatic assessment is paused for this case.':'A new customer reply is saved on this case. Hermes will check it before preparing the next draft.'}</p>`:''}
        ${draftPending?`<p class="verification" role="status">${draftJob.status==='RUNNING'?'Hermes is preparing your reply. It will appear here automatically.':'Your reply is queued. Hermes will prepare it automatically.'}</p>`:''}
        ${['FAILED','STALE'].includes(draftJob.status)?`<p class="error" role="status">${esc(draftJob.error||'The automatic draft did not finish. You can retry below.')}</p>`:''}
        ${preview&&!previewCurrent?`<details><summary>Earlier saved draft</summary><p>This is an earlier draft. Hermes uses the current assessment and customer details for the next version.</p><p>${esc(preview.text)}</p></details>`:''}
        ${previewCurrent?`<label>Reply to ${esc(platformName)}${c.platform==='THREADS'?' · maximum 500 characters':''}<textarea id="publicReplyText" maxlength="3000">${esc(preview.text)}</textarea></label><small>Generated by ${esc(preview.agent)}</small>`:!draftPending?'<p>The tailored reply will appear here once the complaint assessment and draft checks finish.</p>':''}
        ${canPreview?`<div class="case-actions">${c.test_only?'':`<button type="button" class="primary" data-send-public="${esc(c.id)}" ${posting.ready&&previewCurrent&&!draftPending?'':'disabled'}>Send reply to ${esc(platformName)}</button>`}${['FAILED','STALE'].includes(draftJob.status)&&!draftPending?`<button type="button" data-public-preview="${esc(c.id)}">Retry draft</button>`:''}</div>${c.test_only?'':'<p class="muted">Pressing Send reply approves this exact text for public posting on '+esc(platformName)+'. Preparing or editing a draft does not send it.</p>'}<p class="muted">${esc(posting.reason)}</p>`:''}
        ${posted?`<p role="status"><strong>${esc(platformName)} reply: ${esc(posted.status)}</strong> · ${esc(posted.detail||'Check the original source for delivery details.')}</p>${posted.reply_url&&/^https:\/\//.test(posted.reply_url)?`<a href="${esc(posted.reply_url)}" target="_blank" rel="noopener noreferrer">Open posted reply</a>`:''}`:''}
-       ${(c.public_followups||[]).length?`<details><summary>Customer follow-ups (${c.public_followups.length})</summary>${c.public_followups.map(item=>`<p>${esc(item.text)}</p>${item.source_url?`<a href="${esc(item.source_url)}" target="_blank" rel="noopener noreferrer">Open observed reply</a>`:''}`).join('')}</details>`:''}
-       ${canPreview?`<details><summary>Customer answered? Add their reply</summary><label>Customer's latest reply<textarea id="publicFollowupText" maxlength="3000" placeholder="Paste the reply from the original conversation, including any brand, exact model, display code and checks already tried."></textarea></label><label>Link to that reply (optional)<input id="publicFollowupLink" type="url" maxlength="2000"></label><p class="muted">Save the observed answer on this complaint. Hermes prepares the next draft; the app does not identify a customer automatically from similar wording.</p><button type="button" data-public-preview="${esc(c.id)}" ${draftPending?'disabled':''}>Update draft with this answer</button></details><details><summary>More reply options</summary><button type="button" data-public-preview="${esc(c.id)}" ${draftPending?'disabled':''}>Rewrite reply</button>${previewCurrent?'<button type="button" data-copy-public-reply>Copy reply</button>':''}${c.platform==='GOOGLE'?'<label><input id="googleReplyReplace" type="checkbox"> Replace an existing company reply on this Google review</label>':''}</details>`:''}
+       ${(c.public_followups||[]).length?`<details><summary>Customer follow-ups (${c.public_followups.length})</summary>${c.public_followups.map(item=>`<p class="muted">${item.provenance==='OFFICIAL_API_PUBLIC_FOLLOWUP'?'Collected automatically from '+esc(platformName):'Recorded by staff'} · ${esc(new Date(item.created_at).toLocaleString())}</p><p>${esc(item.text)}</p>${item.source_url?`<a href="${esc(item.source_url)}" target="_blank" rel="noopener noreferrer">Open observed reply</a>`:''}`).join('')}</details>`:''}
+       ${canPreview?`<details><summary>Add a reply manually (fallback)</summary><label>Customer's latest reply<textarea id="publicFollowupText" maxlength="3000" placeholder="Paste the reply from the original conversation, including any brand, exact model, display code and checks already tried."></textarea></label><label>Link to that reply (optional)<input id="publicFollowupLink" type="url" maxlength="2000"></label><p class="muted">Connected Facebook and Threads scans attach verified same-author replies automatically. Use this fallback when a reply cannot be matched. Hermes checks the saved answer and prepares the next draft.</p><button type="button" data-public-preview="${esc(c.id)}" ${draftPending?'disabled':''}>Update draft with this answer</button></details><details><summary>More reply options</summary><button type="button" data-public-preview="${esc(c.id)}" ${draftPending||followupPending?'disabled':''}>Rewrite reply</button>${previewCurrent?'<button type="button" data-copy-public-reply>Copy reply</button>':''}${c.platform==='GOOGLE'?'<label><input id="googleReplyReplace" type="checkbox"> Replace an existing company reply on this Google review</label>':''}</details>`:''}
        ${previewCurrent&&preview.research_state?`<p class="muted">${esc(({NEEDS_DETAILS:'The draft asks for the missing device details, such as its exact model or display code.',NO_RELIABLE_SOURCE:'Safe, applicable manufacturer guidance could not be confirmed. The draft follows up without guessing a fix.',RESEARCH_READY:'Official manufacturer evidence was checked for this draft.',STAFF_ONLY:'Urgent safety concern: routine troubleshooting is paused.'})[preview.research_state]||'')}</p>`:''}
        ${previewCurrent&&(preview.sources||[]).length?`<details open><summary>Manufacturer sources used</summary>${preview.sources.map(source=>`<p><a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.title)}</a></p>`).join('')}</details>`:''}
        ${previewCurrent&&(preview.checked_sources||[]).length?`<details><summary>Sources checked</summary>${preview.checked_sources.map(source=>`<p><a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.title)}</a></p>`).join('')}</details>`:''}
@@ -559,7 +565,7 @@ if(b.dataset.publicPreview){
             if($('publicFollowupText'))$('publicFollowupText').value='';
         }
         let result;
-        if(followup&&(c.public_preview_current||publicDraftPending(c))){result=c.public_preview_current?{text:c.public_reply_preview.text}:{status:'QUEUED'};}
+        if(followup&&(c.public_followup_assessment_pending||c.public_preview_current||publicDraftPending(c))){result=c.public_preview_current?{text:c.public_reply_preview.text}:{status:'QUEUED'};}
         else result=await run('public-preview',{id:c.id,revision:c.revision});
         renderDetail();
         notice(['QUEUED','RUNNING'].includes(result.status)?'Hermes is preparing the reply. This case updates automatically.':'Public reply draft is ready. Review it before sending.');

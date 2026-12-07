@@ -18,8 +18,9 @@ _PAUSED = 'Automatic drafting is paused for this case. An explicit Rewrite is st
 
 
 def eligible(case):
+    from belive.public_followup_jobs import blocked
     assessment = case.get('analysis') or {}
-    return bool(case.get('entrypoint') == 'PUBLIC_SOURCE'
+    return bool(not blocked(case) and case.get('entrypoint') == 'PUBLIC_SOURCE'
                 and case.get('platform') in {'GOOGLE', 'FACEBOOK', 'THREADS'}
                 and case.get('source_versions')
                 and assessment.get('report_type') == 'COMPLAINT'

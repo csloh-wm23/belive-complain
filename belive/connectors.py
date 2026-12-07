@@ -8,7 +8,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode,urlsplit,parse_qsl,unquote
 from urllib.request import Request,build_opener,HTTPRedirectHandler
-from belive.store import bounded,now
+from belive.store import bounded,now,digest,redact
 from belive.credentials import get_value,credential_scope
 
 THREADS_API = 'https://graph.threads.com/v1.0/'
@@ -18,8 +18,18 @@ THREADS_IMPORT_LIMIT = 25
 FACEBOOK_POST_LIMIT = 25
 FACEBOOK_COMMENT_LIMIT = 25
 FACEBOOK_IMPORT_LIMIT = 25
+FOLLOWUP_CASE_LIMIT = 10
+FOLLOWUP_ITEM_LIMIT = 25
+FOLLOWUP_RECEIPT_LIMIT = 3
 DEFAULT_LOOKBACK_DAYS = 30
 FACEBOOK_LOOKBACK_DAYS = DEFAULT_LOOKBACK_DAYS
+
+class FollowupReadFailure(ValueError):
+    """Retain successful bounded reads without presenting a partial check as complete."""
+    def __init__(self,rows,failed_count):
+        super().__init__('FOLLOWUP_READ_FAILED')
+        self.rows=rows[:FOLLOWUP_ITEM_LIMIT]
+        self.failed_count=failed_count
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
@@ -91,6 +101,12 @@ def _threads_item(item,parent_id=None):
         raise ValueError('Invalid Threads reply identifier')
     result={'id':source_id,'text':item.get('text','')}
     if parent_id:result['parent_source_id']=parent_id
+    author=_public_author_key('THREADS',item)
+    root=_edge_id(item.get('root_post'))
+    immediate=_edge_id(item.get('replied_to'))
+    if (author and parent_id and (not root or root==parent_id)
+            and (not immediate or immediate==parent_id)):
+        result.update(source_author_key=author,platform_root_id=parent_id,provider_verified=True)
     if isinstance(item.get('timestamp'),str):result['source_created_at']=item['timestamp'][:80]
     link=item.get('permalink','')
     if isinstance(link,str) and len(link)<=2000:
@@ -186,6 +202,10 @@ def _facebook_item(item,parent_id,parent_url,page_id):
     text=item.get('message','')
     if not isinstance(text,str) or not text.strip():return None
     result={'id':source_id,'text':text,'parent_source_id':parent_id,'public_source_kind':'FACEBOOK_COMMENT'}
+    author_key=_public_author_key('FACEBOOK',item)
+    immediate=_edge_id(item.get('parent'))
+    if author_key and (not immediate or immediate==parent_id):
+        result.update(source_author_key=author_key,platform_root_id=parent_id,provider_verified=True)
     link=facebook_permalink_url(item.get('permalink_url'),comment=True)
     if link:result['public_url']=link
     if parent_url:result['parent_public_url']=parent_url
@@ -195,7 +215,7 @@ def _facebook_item(item,parent_id,parent_url,page_id):
 
 def _facebook_comments(base,parent_id,parent_url,page_id,token,window):
     response=request_json(base+parent_id+'/comments?'+urlencode({
-        'fields':'id,message,from,created_time,permalink_url','limit':FACEBOOK_COMMENT_LIMIT,
+        'fields':'id,message,from,parent,created_time,permalink_url','limit':FACEBOOK_COMMENT_LIMIT,
         'filter':'toplevel','order':'reverse_chronological'}),token)
     rows=[]
     for item in _facebook_data(response)[:FACEBOOK_COMMENT_LIMIT]:
@@ -300,14 +320,213 @@ def read_source(source):
             if not isinstance(post_id,str) or not re.fullmatch(r'[0-9]+',post_id):
                 raise ValueError('Invalid Threads post identifier')
             if not _recent(post.get('timestamp'),window):continue
-            replies=request_json(THREADS_API+post_id+'/replies?'+urlencode({'fields':'id,text,permalink,timestamp,is_reply_owned_by_me','limit':THREADS_REPLY_LIMIT}),token)
+            replies=request_json(THREADS_API+post_id+'/replies?'+urlencode({'fields':'id,text,permalink,timestamp,is_reply_owned_by_me,username,root_post,replied_to','limit':THREADS_REPLY_LIMIT}),token)
             rows.extend(row for item in _threads_data(replies)[:THREADS_REPLY_LIMIT]
                         if (row:=_threads_reply(item,source,window,post_id)))
         return rows
-    result=request_json(THREADS_API+resource+'?'+urlencode({'fields':'id,text,permalink,timestamp,is_reply_owned_by_me','limit':THREADS_REPLY_LIMIT}),token)
+    result=request_json(THREADS_API+resource+'?'+urlencode({'fields':'id,text,permalink,timestamp,is_reply_owned_by_me,username,root_post,replied_to','limit':THREADS_REPLY_LIMIT}),token)
     # Older single-post sources retain their IDs and duplicate behaviour.
     return [row for item in _threads_data(result)[:THREADS_REPLY_LIMIT]
-            if (row:=_threads_reply(item,source,window))]
+            if (row:=_threads_reply(item,source,window,resource.rsplit('/',1)[0]))]
+
+def _edge_id(value):
+    value=value.get('id') if isinstance(value,dict) else value
+    return value if isinstance(value,str) and re.fullmatch(r'\d+(?:_\d+)*',value) else None
+
+
+def _public_author_key(platform,item):
+    if not isinstance(item,dict):return None
+    if platform=='FACEBOOK':
+        value=_edge_id(item.get('from'))
+        return 'FACEBOOK:'+value if value and value.isdigit() else None
+    value=item.get('username')
+    return 'THREADS:'+value.casefold() if isinstance(value,str) and re.fullmatch(r'[A-Za-z0-9_.]{1,60}',value) else None
+
+
+def _followup_anchors(source,anchors):
+    platform=source['platform'];resource=source['resource'];selected=[];counts={}
+    for anchor in list(anchors)[:FOLLOWUP_CASE_LIMIT]:
+        if not isinstance(anchor,dict) or anchor.get('test_only'):continue
+        original=_edge_id(anchor.get('source_id'));root=_edge_id(anchor.get('platform_root_id') or anchor.get('parent_source_id'))
+        case_id=anchor.get('case_id');author=anchor.get('source_author_key','')
+        if not isinstance(author,str):continue
+        if not original or not root or original==root or not isinstance(case_id,str) or not 1<=len(case_id)<=120:continue
+        if platform=='THREADS':
+            if not original.isdigit() or not root.isdigit() or not re.fullmatch(r'THREADS:[a-z0-9_.]{1,60}',author):continue
+            if resource.endswith('/replies') and resource.split('/')[0]!=root:continue
+        else:
+            if not re.fullmatch(r'FACEBOOK:\d+',author):continue
+            if resource.endswith('/comments') and resource.rsplit('/',1)[0]!=root:continue
+        receipts=anchor.get('public_reply_ids',[])
+        if not isinstance(receipts,list):continue
+        receipts=[value for value in receipts[:FOLLOWUP_RECEIPT_LIMIT] if _edge_id(value) and (platform!='THREADS' or value.isdigit()) and value!=original]
+        prior=anchor.get('followup_ids',[])
+        prior=[value for value in prior[:FOLLOWUP_ITEM_LIMIT] if _edge_id(value) and (platform!='THREADS' or value.isdigit())] if isinstance(prior,list) else []
+        hashes=anchor.get('followup_hashes',{})
+        hashes={key:value for key,value in hashes.items() if key in prior and isinstance(value,str) and re.fullmatch(r'[a-f0-9]{64}',value)} if isinstance(hashes,dict) else {}
+        selected.append({**anchor,'source_id':original,'platform_root_id':root,'public_reply_ids':receipts,'followup_ids':prior,'followup_hashes':hashes})
+        counts[original]=counts.get(original,set())|{case_id}
+    # Never choose between two case bindings for the same public customer item.
+    return [a for a in selected if len(counts[a['source_id']])==1]
+
+
+def _followup_get(base,target,fields,token,**query):
+    response=request_json(base+target+'?'+urlencode({'fields':fields,**query}),token)
+    if not isinstance(response,dict) or response.get('error'):raise ValueError('FOLLOWUP_READ_FAILED')
+    return response
+
+
+def _followup_nodes(items,platform):
+    nodes={};conflicts=set()
+    for item in items:
+        if not isinstance(item,dict):continue
+        identity=_edge_id(item.get('id'))
+        if not identity or (platform=='THREADS' and not identity.isdigit()):continue
+        if identity in nodes and nodes[identity]!=item:conflicts.add(identity)
+        else:nodes[identity]=item
+    return {key:value for key,value in nodes.items() if key not in conflicts}
+
+
+def _followup_parent(item,platform):
+    return _edge_id(item.get('parent' if platform=='FACEBOOK' else 'replied_to'))
+
+
+def _in_customer_branch(identity,nodes,original,platform,root,trusted_ends=()):
+    visited=set()
+    while identity!=original:
+        if identity in visited or len(visited)>=FOLLOWUP_ITEM_LIMIT*(FOLLOWUP_RECEIPT_LIMIT+1):return False
+        visited.add(identity);item=nodes.get(identity)
+        if not item:return False
+        if platform=='THREADS' and (_edge_id(item.get('root_post'))!=root or item.get('is_reply') is not True):return False
+        identity=_followup_parent(item,platform)
+        if not identity:return False
+        if identity in trusted_ends:return True
+    return True
+
+
+def _followup_row(anchor,item,platform,company_key,window,nodes):
+    original=anchor['source_id'];identity=_edge_id(item.get('id'));root=anchor['platform_root_id']
+    author=_public_author_key(platform,item);time_key='created_time' if platform=='FACEBOOK' else 'timestamp'
+    text=item.get('message' if platform=='FACEBOOK' else 'text')
+    if (not identity or identity==original or identity in anchor['public_reply_ids']
+            or author!=anchor['source_author_key'] or author==company_key
+            or item.get('is_reply_owned_by_me') is True or item.get('is_private') is True
+            or item.get('hide_status') in {'HIDDEN','COVERED','BLOCKED','RESTRICTED'}
+            or not isinstance(text,str) or not 1<=len(text.strip())<=6000
+            or not _recent(item.get(time_key),window)
+            or not _in_customer_branch(identity,nodes,original,platform,root,anchor['followup_ids'])):
+        return None
+    row={'case_id':anchor['case_id'],'id':identity,'text':text,'platform':platform,
+         'parent_source_id':_followup_parent(item,platform),'conversation_root_id':original,
+         'platform_root_id':root,'source_author_key':author,'source_created_at':item[time_key][:80],
+         'provider_verified':True}
+    if platform=='FACEBOOK':
+        link=facebook_permalink_url(item.get('permalink_url'),comment=True)
+    else:link=_threads_item(item).get('public_url')
+    if link:row['public_url']=link
+    return row
+
+
+def _parent_first_followups(anchor,candidates,receipts):
+    known={anchor['source_id'],*receipts,*anchor['followup_ids']};ordered=[]
+    pending=sorted(candidates,key=lambda row:(_source_datetime(row['source_created_at']),row['id']))
+    while pending:
+        ready=next((row for row in pending if row['parent_source_id'] in known),None)
+        if ready is None:break
+        known.add(ready['id']);pending.remove(ready)
+        if anchor['followup_hashes'].get(ready['id'])!=digest(redact(ready['text'].strip())):ordered.append(ready)
+    return ordered
+
+
+def _fair_followups(rows):
+    # Interleave cases without moving any child ahead of its own accepted parent.
+    groups={};selected=[]
+    for row in rows:groups.setdefault(row['case_id'],[]).append(row)
+    while len(selected)<FOLLOWUP_ITEM_LIMIT and any(groups.values()):
+        for group in groups.values():
+            if group:selected.append(group.pop(0))
+            if len(selected)==FOLLOWUP_ITEM_LIMIT:break
+    return selected
+
+
+def read_followups(source,anchors):
+    """Read a bounded continuation of already bound customer items; never follow API paging URLs."""
+    platform=source.get('platform');resource=source.get('resource','')
+    if platform not in {'FACEBOOK','THREADS'}:return []
+    if source.get('authorised') is not True or source.get('enabled') is not True:
+        raise ValueError('FOLLOWUP_SOURCE_NOT_AUTHORISED')
+    pattern=r'\d+/(?:threads|replies)' if platform=='THREADS' else r'(?:\d+/feed|\d+(?:_\d+)*/comments)'
+    if not re.fullmatch(pattern,resource):raise ValueError('FOLLOWUP_SOURCE_NOT_AUTHORISED')
+    selected=_followup_anchors(source,anchors)
+    if not selected:return []
+    token=get_value('BELIVE_'+platform+'_TOKEN','')
+    if not token:raise RuntimeError('CONNECTOR_NOT_CONFIGURED')
+    window=_collection_window(source)
+    if platform=='FACEBOOK':
+        version=get_value('BELIVE_FACEBOOK_VERSION','')
+        if not re.fullmatch(r'v\d+\.\d+',version):raise RuntimeError('FACEBOOK_VERSION_REQUIRED')
+        base='https://graph.facebook.com/'+version+'/'
+    else:base=THREADS_API
+    profile=_followup_get(base,'me','id,username' if platform=='THREADS' else 'id',token)
+    company_id=_edge_id(profile.get('id'));company_key=('FACEBOOK:'+company_id if company_id and platform=='FACEBOOK' else _public_author_key('THREADS',profile))
+    if not company_id or not company_id.isdigit() or not company_key:raise ValueError('FOLLOWUP_ACCOUNT_NOT_VERIFIED')
+    if resource.endswith(('/feed','/threads')) and resource.split('/')[0]!=company_id:
+        raise ValueError('FOLLOWUP_ACCOUNT_MISMATCH')
+    roots={};conversations={};rows=[];seen=set();failed_count=0
+    for anchor in selected:
+        try:
+            original=anchor['source_id'];root=anchor['platform_root_id']
+            if root not in roots:
+                metadata=_followup_get(base,root,'id,from' if platform=='FACEBOOK' else 'id,owner',token)
+                roots[root]=metadata.get('id')==root and _edge_id(metadata.get('from' if platform=='FACEBOOK' else 'owner'))==company_id
+            if not roots[root]:continue
+            fields='id,from,parent,is_private' if platform=='FACEBOOK' else 'id,username'
+            current=_followup_get(base,original,fields,token)
+            if current.get('id')!=original or _public_author_key(platform,current)!=anchor['source_author_key'] or anchor['source_author_key']==company_key:continue
+            if platform=='FACEBOOK':
+                if current.get('is_private') is True or (_edge_id(current.get('parent')) and _edge_id(current['parent'])!=root):continue
+                items=[];verified_receipts=[]
+                response=_followup_get(base,original+'/comments','id,message,from,parent,created_time,permalink_url,is_private',token,
+                                       limit=FOLLOWUP_ITEM_LIMIT,filter='stream',order='reverse_chronological')
+                items.extend(_facebook_data(response)[:FOLLOWUP_ITEM_LIMIT])
+                # Only confirmed own reply IDs from this case can expand the explicit read scope.
+                for receipt_id in anchor['public_reply_ids']:
+                    receipt=_followup_get(base,receipt_id,'id,from,parent',token)
+                    if receipt.get('id')!=receipt_id or _public_author_key(platform,receipt)!=company_key or _edge_id(receipt.get('parent'))!=original:continue
+                    verified_receipts.append(receipt_id)
+                    items.append(receipt)
+                    response=_followup_get(base,receipt_id+'/comments','id,message,from,parent,created_time,permalink_url,is_private',token,
+                                           limit=FOLLOWUP_ITEM_LIMIT,filter='stream',order='reverse_chronological')
+                    items.extend(_facebook_data(response)[:FOLLOWUP_ITEM_LIMIT])
+            else:
+                if root not in conversations:
+                    response=_followup_get(base,root+'/conversation','id,text,username,permalink,timestamp,root_post,replied_to,is_reply,is_reply_owned_by_me,hide_status',token,
+                                           limit=FOLLOWUP_ITEM_LIMIT,reverse='true')
+                    conversations[root]=_threads_data(response)[:FOLLOWUP_ITEM_LIMIT]
+                items=conversations[root]
+            nodes=_followup_nodes(items,platform)
+            if platform=='THREADS':
+                verified_receipts=[identity for identity in anchor['public_reply_ids'] if identity in nodes
+                                   and _public_author_key(platform,nodes[identity])==company_key
+                                   and _in_customer_branch(identity,nodes,original,platform,root,anchor['followup_ids'])]
+            # Current contradictory metadata cannot keep an older author/root binding alive.
+            anchor=dict(anchor,followup_ids=[identity for identity in anchor['followup_ids'] if identity not in nodes
+                        or (_public_author_key(platform,nodes[identity])==anchor['source_author_key']
+                            and (platform!='THREADS' or _edge_id(nodes[identity].get('root_post'))==root))])
+            candidates=[]
+            for identity,item in nodes.items():
+                row=_followup_row(anchor,item,platform,company_key,window,nodes)
+                if row:candidates.append(row)
+            for row in _parent_first_followups(anchor,candidates,verified_receipts):
+                identity=row['id']
+                if (anchor['case_id'],identity) not in seen:
+                    seen.add((anchor['case_id'],identity));rows.append(row)
+        except Exception:
+            # A removed or unreadable item must not starve the remaining selected cases.
+            failed_count+=1
+    selected_rows=_fair_followups(rows)
+    if failed_count:raise FollowupReadFailure(selected_rows,failed_count)
+    return selected_rows
 
 def scan_interval(store,db):
     settings=store.all(db,'source_schedule')
@@ -360,6 +579,7 @@ def _claim_threads_test(service,source,item):
 
 def scan(service,source_id):
     from belive.service import due
+    from belive import public_followups
     with service.store.connect() as db:source=service.store.get(db,'source',source_id)
     if not source['enabled']:raise ValueError('Resume checks for the selected source before scanning')
     rows=[]
@@ -388,6 +608,7 @@ def scan(service,source_id):
                                  (source['platform'],item['id'],digest(redact(text.strip())))).fetchone()
                 if known and known[0] in by_version:
                     _source_metadata(service,db,by_version[known[0]],item)
+                    public_followups.enrich_original(service,db,source,by_version[known[0]],item)
             seen_count=len(rows)
             if account_mode or facebook_feed:
                 # Process unseen immutable versions first; existing replies must not fill the import cap.
@@ -424,19 +645,59 @@ def scan(service,source_id):
                     with service.store.connect() as db:
                         current_case=service.store.get(db,'case',c['id'])
                         _source_metadata(service,db,current_case,item)
+                        public_followups.enrich_original(service,db,source,current_case,item)
             results.append(c['id'])
+        with service.lock,service.store.connect() as db:
+            anchors=public_followups.anchors(service,db,source)
+            current_source=service.store.get(db,'source',source_id)
+        anchors.sort(key=lambda anchor:anchor['case_id'])
+        cursor=current_source.get('followup_cursor',0)
+        if type(cursor) is not int or cursor<0:cursor=0
+        selected=(anchors[cursor%len(anchors):]+anchors[:cursor%len(anchors)])[:FOLLOWUP_CASE_LIMIT] if anchors else []
+        followups=[];changed_followups=0
+        try:
+            partial=False
+            with credential_scope(service.store.path):
+                try:followups=read_followups(source,selected)
+                except FollowupReadFailure as exc:
+                    followups=exc.rows;partial=True
+            for item in followups:
+                with service.lock,service.store.connect() as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    linked=public_followups.record(service,db,source,item)
+                if linked['changed']:
+                    changed_followups+=1
+                    if linked['needs_assessment']:results.append(linked['case_id'])
+            source.update(followup_status='PARTIAL' if partial else 'COMPLETED',
+                          followup_error='PUBLIC_FOLLOWUP_READ_FAILED' if partial else '',
+                          followup_cursor=(cursor+len(selected))%len(anchors) if anchors else 0)
+            if partial:
+                with service.store.connect() as db:
+                    service.store.event(db,source_id,'PUBLIC_FOLLOWUP_SCAN_PARTIAL',
+                                        'Available customer replies retained; some selected conversations could not be checked.')
+        except Exception:
+            # A nested read must not hide successful initial imports or prevent their assessment.
+            source.update(followup_status='FAILED',followup_error='PUBLIC_FOLLOWUP_READ_FAILED')
+            with service.store.connect() as db:
+                service.store.event(db,source_id,'PUBLIC_FOLLOWUP_SCAN_FAILED',
+                                    'Initial collection is retained. Nested customer replies could not all be checked; the next scan can retry.')
+        source.update(last_followup_count=changed_followups,last_followup_seen_count=len(followups))
         source.update(status='COMPLETED',error='',last_scan=now(),last_count=len(set(results)),
                       last_seen_count=seen_count,last_new_count=len(set(results)-before_ids),last_deferred_count=deferred_count)
     except Exception as exc:
         source.update(status='FAILED',error=str(exc) if str(exc) in {'CONNECTOR_NOT_CONFIGURED','FACEBOOK_VERSION_REQUIRED'} else 'CONNECTOR_READ_FAILED',last_scan=now(),last_count=0,
-                      last_seen_count=0,last_new_count=0,last_deferred_count=0)
+                      last_seen_count=0,last_new_count=0,last_deferred_count=0,last_followup_count=0,last_followup_seen_count=0)
         results=[]
     with service.store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
         current=service.store.get(db,'source',source_id)
         if current['platform']==source['platform'] and current['resource']==source['resource']:
-            for field in ('status','error','last_scan','last_count','last_seen_count','last_new_count','last_deferred_count'):
+            for field in ('status','error','last_scan','last_count','last_seen_count','last_new_count','last_deferred_count',
+                          'last_followup_count','last_followup_seen_count','followup_cursor'):
+                if field not in source:continue
                 current[field]=source[field]
+            for field in ('followup_status','followup_error'):
+                if field in source:current[field]=source[field]
             current['next_scan']=due(scan_interval(service.store,db))
             service.store.put(db,'source',current)
             service.store.event(db,source_id,'SOURCE_SCAN_'+source['status'],source.get('error') or str(len(set(results)))+' source results recorded')

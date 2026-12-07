@@ -29,11 +29,12 @@ from server import Tasks, make_handler
 ROOT = helper.ROOT
 REPLY = 'I am sorry the shared washer is still not spinning. What is its exact brand and model, and is an error code displayed?'
 EDITED = 'I am sorry the shared washer is still not spinning. What brand and model is shown on its label?'
+FOLLOWUP = 'The shared washer still will not spin. Please help me with the next step.'
 
 
 class FixtureAI(helper.FixtureAI):
-    def __init__(self, home, release, fail_release):
-        super().__init__(home)
+    def __init__(self, home, release, fail_release, followup_release):
+        super().__init__(home, followup_release)
         self.release = release
         self.fail_release = fail_release
 
@@ -57,7 +58,7 @@ class FixtureAI(helper.FixtureAI):
 
 
 def client():
-    prefix = helper.NODE_CLIENT.split('  await selectCase(config.cases.main);')[0]
+    prefix = helper.NODE_CLIENT.split('  // Public reply browser scenarios start here.')[0]
     prefix = prefix.replace("(public_followup|public-preview)$", "(public_followup|public-preview|public-reply)$")
     prefix = prefix.replace("payload:JSON.parse(p.request.postData||'{}')", "payload:JSON.parse(p.request.postData||'{}'),key:Object.entries(p.request.headers).find(([k])=>k.toLowerCase()==='idempotency-key')?.[1]")
     prefix = prefix.replace("async function shot(name){", "async function shot(name){await evaluate(\"document.querySelector('#caseDetail [data-send-public]')?.closest('section')?.scrollIntoView({block:'start'})\");await delay(100);")
@@ -79,6 +80,16 @@ def client():
   check(await evaluate("document.querySelector('#caseDetail [data-send-public]').textContent.trim()")==='Send reply to Threads','One destination-specific Send action');
   check(!await evaluate("!!document.querySelector('#googleReplyConfirmed') || !!document.querySelector('#publicReplyConfirmed')"),'No extra approval checkbox');
   check(await evaluate("[...document.querySelectorAll('#caseDetail details')].some(d=>d.querySelector('summary')?.textContent.includes('More reply options')&&!d.open)"),'Rewrite and copy options collapsed');
+  await evaluate(`document.querySelector('#publicFollowupText').closest('details').open=true;document.querySelector('#publicFollowupText').value=${JSON.stringify(config.followup)};document.querySelector('#publicFollowupText').dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#caseDetail [data-public-preview]').click()`);
+  await completedFollowup(config.cases.threads);
+  await wait("document.querySelector('#caseDetail').innerText.includes('Hermes will check it before preparing the next draft.')",'Threads follow-up waiting for assessment');
+  check(!await evaluate("!!document.querySelector('#publicReplyText')"),'Threads old draft hidden while latest customer reply is assessed');
+  check(await evaluate("document.querySelector('#caseDetail [data-send-public]').disabled"),'Threads Send blocked during follow-up assessment');
+  check(results.requests.filter(x=>x.route==='/api/public_followup').length===1&&results.requests.filter(x=>x.route==='/api/public-preview').length===0,'One follow-up request and no manual preview request');
+  fs.writeFileSync(config.followup_release_file,'release fictional follow-up assessment');
+  await wait("!!document.querySelector('#publicReplyText')",'Threads follow-up automatically receives a current draft');
+  check(await evaluate("document.querySelector('#publicReplyText').value")===config.reply,'Assessed continuation produces a current validated draft');
+  check(results.requests.filter(x=>x.route==='/api/public-preview').length===0,'Reassessment drafts automatically before operator Send');
   fs.writeFileSync(config.send_release_file,'operator is about to press Send');
   await evaluate(`document.querySelector('#publicReplyText').value=${JSON.stringify(config.edited)};document.querySelector('#caseDetail [data-send-public]').click()`);
   await wait("document.querySelector('#caseDetail').innerText.includes('Threads reply: POSTED')",'confirmed Threads fixture receipt');
@@ -101,6 +112,7 @@ def client():
     const last=results.requests.filter(x=>x.route==='/api/public-reply').at(-1);
     check(last.payload.id===config.cases[kind]&&last.response?.status==='POSTED',kind+' selected-case send response');
   }
+  fs.writeFileSync(config.failure_start_file,'schedule the deliberately failing fixture now');
   await selectCase(config.cases.failed);
   check(!await evaluate("!!document.querySelector('#publicReplyText')"),'Failing job initially has no current draft');
   fs.writeFileSync(config.fail_release_file,'release deliberate fictional failure');
@@ -149,8 +161,9 @@ def run(output):
     result = {'status': 'FAIL', 'fixture_only': True, 'real_model_calls': 0, 'real_platform_requests': 0}
     with tempfile.TemporaryDirectory(prefix='belive-auto-ui-', ignore_cleanup_errors=True) as directory:
         temp = Path(directory)
-        release, fail_release, send_release = (temp / name for name in ('release-fixture', 'release-failure', 'release-send'))
-        ai = FixtureAI(temp / 'memory', release, fail_release)
+        release, fail_release, send_release, followup_release, failure_start = (temp / name for name in
+            ('release-fixture', 'release-failure', 'release-send', 'release-followup', 'start-failure'))
+        ai = FixtureAI(temp / 'memory', release, fail_release, followup_release)
         settings = Settings(llm_model='fixture-no-model', llm_api_key='')
         platform_calls = []
 
@@ -209,8 +222,14 @@ def run(output):
             tasks.analyse(cases['facebook'])
             tasks.analyse(cases['google'])
             def pump():
+                failure_started = False
                 while not tasks.stop.wait(.2):
-                    tasks.public_drafts(backfill=True)
+                    # Hold the deliberately blocked failure until its browser
+                    # scenario, so it cannot monopolise the one draft worker.
+                    if failure_start.exists() and not failure_started:
+                        tasks.analyse(cases['failed'])
+                        failure_started = True
+                    tasks.public_drafts()
             worker = threading.Thread(target=pump, daemon=True);worker.start()
             httpd = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(service, tasks))
             thread = threading.Thread(target=httpd.serve_forever, daemon=True);thread.start()
@@ -227,6 +246,8 @@ def run(output):
                 config = dict(base='http://127.0.0.1:' + str(httpd.server_port), username=username,
                     password=password, profile=str(profile), output=str(output), release_file=str(release),
                     fail_release_file=str(fail_release), send_release_file=str(send_release),
+                    failure_start_file=str(failure_start),
+                    followup_release_file=str(followup_release), followup=FOLLOWUP,
                     reply=REPLY, edited=EDITED, cases={k: c['id'] for k, c in cases.items()})
                 (temp / 'config.json').write_text(json.dumps(config), encoding='utf-8')
                 (temp / 'client.mjs').write_text(client(), encoding='utf-8')
@@ -240,7 +261,19 @@ def run(output):
                     after = {k: service.store.get(db, 'case', c['id']) for k, c in cases.items()}
                     for kind in cases:
                         allowed = {'revision', 'public_reply_preview', 'public_reply', 'google_reply', 'updated_at'}
+                        if kind == 'threads':
+                            allowed |= {'analysis', 'review_reason', 'public_followup_assessment_pending',
+                                        'public_followup_assessment'}
                         assert {k: v for k, v in before[kind].items() if k not in allowed} == {k: v for k, v in after[kind].items() if k not in allowed}, kind
+                    assert after['threads']['public_followup_assessment_pending'] is False
+                    assert after['threads']['public_followup_assessment']['status'] == 'COMPLETED'
+                    assert after['threads']['analysis']['evidence'] == FOLLOWUP
+                    followups = service.public_followups(db, cases['threads']['id'])
+                    assert len(followups) == 1 and followups[0]['text'] == FOLLOWUP
+                    assert after['threads']['analysis']['evidence_followup_id'] == followups[0]['id']
+                    assert public_preview.is_current(after['threads'], followups)
+                    for field in ('description', 'source_versions', 'status', 'owner', 'handoff', 'draft', 'category', 'severity'):
+                        assert after['threads'].get(field) == before['threads'].get(field), field
                     assert service.store.all(db, 'outbox') == outbox and service.store.all(db, 'message') == messages
                     assert [tuple(r) for r in db.execute('SELECT * FROM sources ORDER BY id')] == sources
                     assert all(after[k]['public_reply']['status'] == 'POSTED' for k in ('threads', 'facebook', 'google'))
@@ -252,12 +285,13 @@ def run(output):
                 assert writes[2]['url'].endswith('/900_901/comments')
                 assert writes[3]['url'].endswith('/reviews/rev-333/reply')
                 result.update(status='PASS', checks=['Automatic current draft via persisted queue and UI polling',
+                    'One saved customer reply triggers assessment then automatic current draft without preview POST',
                     'Single operator Send, edited text and stable repeated idempotency key',
                     'Real exact-source Threads/Facebook/Google publisher paths with synthetic transport',
                     'Failed draft retained and Send blocked', 'Staff fields, source versions, messages and outbox preserved'],
                     platform_calls=platform_calls, ai_roles=[c['role'] for c in ai.calls])
             finally:
-                release.touch();fail_release.touch();tasks.stop.set();worker.join(3)
+                release.touch();fail_release.touch();followup_release.touch();tasks.stop.set();worker.join(3)
                 httpd.shutdown();httpd.server_close();thread.join(5)
                 if chrome and chrome.poll() is None:
                     chrome.terminate()

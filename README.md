@@ -20,10 +20,18 @@ Use the [plain-language operating guide](docs/FYP_DEMO_GUIDE.md), [public-monito
 
 | Workflow | What happens | Limit |
 |---|---|---|
-| Public monitoring | A selected permitted public source is collected, assessed and routed. A separate agent prepares a source-specific reply preview. | Public responses remain drafts/previews during testing. Browser reads and scheduled official-API reads are separate. |
-| Private support | A tenant messages the configured company WhatsApp channel. The website is the internal staff dashboard and contact entry. | Real messages and same-chat replies require authorised Meta onboarding and delivery evidence. The local simulator is QA only. |
+| Public monitoring | A selected permitted public source is collected, assessed and routed. A separate agent automatically prepares a source-specific local reply draft. | Sending requires a deliberate operator action and an authorised official API connection. Browser reads and scheduled official-API reads are separate. |
+| Private support | A tenant messages the configured company WhatsApp channel. The website is the internal staff dashboard and contact entry. | Selected exchanges have been tested live; current connection readiness still needs correlated incoming-message and delivery evidence. The local simulator is QA only. |
 
 The [contact website](http://127.0.0.1:8877/belive) opens the configured company chat. Opening the link sends nothing and does not prove the AI channel is connected. Retained website complaints use private browser-scoped tracking; that fallback is separate from WhatsApp support.
+
+## Continue a public complaint automatically
+
+For configured Facebook and Threads sources, a collection check can also read a bounded set of later replies on an already linked complaint. BeLive attaches a reply only when the provider confirms the original source, the same public author and a parent chain back to that complaint or its confirmed BeLive reply. A shared post, similar name or matching topic alone is insufficient.
+
+A changed reply that needs handling is saved on that case, assessed against the continuing issue and followed by a fresh local draft. Pending assessment prevents an older draft from being treated as current. Existing staff ownership and high-priority handling remain in place; reported danger takes the staff path before routine troubleshooting. Public replies are still sent only through a deliberate authorised **Send** action.
+
+This does not read every nested comment or identify a person across platforms. Missing or conflicting identity/parent evidence prevents automatic attachment. Staff can use **Add a reply manually (fallback)** after checking an observed answer. Google collection keeps its separate review workflow; arbitrary later Google items are not automatically matched by this feature. See [the public-monitoring guide](docs/LOH_PUBLIC_COMPLAINT_DEMO.md) for the limits and fallback.
 
 ## Automatic replies and staff responsibility
 
@@ -55,7 +63,7 @@ Private model settings from the selected database are used in memory; credential
 
 ## Verification and current limits
 
-The current regression suite passed **297 tests**, with zero failures, errors or skips. Headless checks passed for WhatsApp, company knowledge, connection settings, complaint handling and reviewed learning. Genuine native rehearsals separately recorded 15 model calls across three policy scenarios, 35 across learning/photo/research, and four across public analysis/preview. These are execution counts, not accuracy or satisfaction scores. See the [non-identifying results checklist](docs/CHAPTER5_EVIDENCE.md).
+Historical shared regression and headless checks cover WhatsApp, company knowledge, connection settings, complaint handling and reviewed learning. Native rehearsal records distinguish actual model calls from simulated delivery, scripted test outcomes and controlled API fixtures. They are not a current production-accuracy or satisfaction score. Use the command below for the checked-out version and retain its actual result separately. See the [non-identifying results checklist](docs/CHAPTER5_EVIDENCE.md).
 
 ```sh
 python -m unittest discover -s tests -p "test_*.py" -v
@@ -69,7 +77,7 @@ python tests/browser_check.py
 python tests/browser_complaint_flow.py
 ```
 
-Real company WhatsApp delivery remains unverified. Scheduled Google Business Profile, Facebook and Threads reads still need authorised resources, permissions, credentials and live scans. External staff notifications require a verified gateway receipt. Public replies stay in preview. The app listens on loopback; a public repository does not host it.
+Selected Facebook/Threads reads and WhatsApp exchanges have been tested live during the project. That history does not verify every source, current token, new startup or delivery path. Check the configured account/resource and the actual current result. WhatsApp startup readiness requires a native reply delivered for a correlated real message received after startup on the configured phone; an old receipt or Meta acceptance alone is insufficient. Google Business Profile reads still need their own authorised location and connection. External staff notifications require a verified gateway receipt. Automatic public drafting does not press **Send**; use an isolated mocked workspace for tests unless a particular live action is explicitly authorised. The app runs locally; a public repository does not host it.
 
 ## Private configuration and recovery
 

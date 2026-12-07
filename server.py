@@ -65,8 +65,21 @@ class Tasks:
                 with self.lock:self.running.discard(key)
         threading.Thread(target=run,daemon=True).start();return True
     def assess_and_preview(self,case_id):
+        from belive.public_followup_jobs import blocked
+        with self.service.store.connect() as db:current=self.service.store.get(db,'case',case_id)
+        if blocked(current):return self.assess_followup_and_preview(case_id,manual=True)
         result=self.service.analyse(case_id)
         self.public_preview(case_id)
+        return result
+    def assess_followup_and_preview(self,case_id,manual=False):
+        from belive.public_followup_jobs import run,blocked
+        result=run(self.service,case_id,manual=manual)
+        with self.service.store.connect() as db:current=self.service.store.get(db,'case',case_id)
+        if not blocked(current):
+            if manual:
+                from belive.public_draft_jobs import prepare
+                prepare(self.service,case_id,current['revision'],'Staff requested latest-reply assessment',manual=True)
+            else:self.public_preview(current)
         return result
     def public_preview(self,case):
         from belive import public_draft_jobs
@@ -86,7 +99,13 @@ class Tasks:
             return self.start('public-draft-worker',lambda:public_draft_jobs.run_next(self.service))
         return False
     def analyse(self,c,draft_existing=True):
-        with self.service.store.connect() as db:c=self.service.store.get(db,'case',c['id'])
+        from belive import public_followup_jobs
+        with self.service.store.connect() as db:
+            c=self.service.store.get(db,'case',c['id'])
+            followup_ready=public_followup_jobs.ready(self.service,db,c)
+        if public_followup_jobs.blocked(c):
+            if followup_ready:return self.start('ai-'+c['id'],lambda:self.assess_followup_and_preview(c['id']))
+            return False
         if c.get('entrypoint')=='WHATSAPP':return
         pending=c['status'] in {'AI_PENDING','AWAITING_CONTACT'} or (c['status']=='HUMAN_REVIEW' and c.get('ai_assistance_pending'))
         if pending and c['severity'] not in {'HIGH','CRITICAL'} and not c.get('analysis'):
@@ -151,6 +170,9 @@ class Tasks:
     def loop(self):
         with credential_scope(self.service.store.path):self._loop()
     def _loop(self):
+        from belive.public_followup_jobs import blocked
+        for case in self.service.snapshot()['cases']:
+            if blocked(case):self.analyse(case,draft_existing=False)
         self.public_drafts(backfill=True)
         while not self.stop.wait(self.service.settings.scheduler_seconds):
             try:
@@ -429,10 +451,13 @@ def make_handler(service,tasks=None):
                     return self.json(200,prepare(service,p.get('id'),p.get('revision'),user['id'],manual=True))
                 if route=='public_followup':
                     result=service.command(route,{**p,'_actor':user['id']},key)
-                    tasks.public_preview(p.get('id'))
+                    with service.store.connect() as db:updated=service.store.get(db,'case',p.get('id'))
+                    tasks.analyse(updated)
                     return self.json(200,result)
                 if route=='analyse':
                     with service.store.connect() as db:c=service.store.get(db,'case',p.get('id'))
+                    from belive.public_followup_jobs import blocked
+                    if blocked(c):return self.json(202,{'started':tasks.start('ai-'+c['id'],lambda:tasks.assess_followup_and_preview(c['id'],manual=True))})
                     if c['severity'] in {'HIGH','CRITICAL'}:raise ValueError('Safety risk requires staff handling')
                     return self.json(202,{'started':tasks.start('ai-'+c['id'],lambda:tasks.assess_and_preview(c['id']))})
                 if route=='ai-check':return self.json(202,{'started':tasks.start('ai-connection',service.check_ai)})
