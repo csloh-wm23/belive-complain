@@ -328,7 +328,8 @@ def _process_thread(service,tid):
             thread=service.store.get(db,'wa_thread',tid);revision=thread['revision']
             previous_case=service.store.get(db,'case',thread['case_id']);case_revision=previous_case['revision']
             turn.update(status='PROCESSING',started_at=now(),phase='CHECKING_CONTEXT',phase_at=now());service.store.put(db,'wa_turn',turn)
-            messages=[x for x in reversed(service.store.all(db,'wa_message')) if x['thread_id']==tid and x['case_id']==thread['case_id']][-20:]
+            history=[x for x in reversed(service.store.all(db,'wa_message')) if x['thread_id']==tid and x['case_id']==thread['case_id']]
+            messages=history[-20:]
             requests=[x for x in service.store.all(db,'wa_staff') if x['thread_id']==tid and x['case_id']==thread['case_id']]
             target=next((x for x in requests if x['id']==turn.get('request_id')),None)
             if target and (target.get('revision',0)!=turn.get('request_revision') or target.get('status')!='ANSWERED'):
@@ -384,6 +385,8 @@ def _process_thread(service,tid):
             'team_routes':team_routes,'team_notification_mode':'internal_queue_pending_approval',
             'research_sources':[],'research_attempted':False,'research_performed_this_turn':False,'reviewed_writing_tips':[{'id':x['id'],'tip':x['tip']} for x in tips],
             'social_only':social_only,'customer_record':customer_record}
+        from belive import whatsapp_progress
+        context['earlier_turns']=[] if urgent or social_only or target else whatsapp_progress.archive(history,messages)
         from belive import wa_research
         context['research_history']=[] if urgent or social_only else wa_research.history(service,thread['case_id'])
         used_shared={('sop:'+x['id']) for x in selected}|{('document:'+x['document_id']) for x in selected if x.get('document_id')}
@@ -427,6 +430,21 @@ def _process_thread(service,tid):
                 if not assessment:assessment=whatsapp_triage.assess(service,context)
             if assessment['severity']=='CRITICAL' and context['latest_sender']=='CUSTOMER':urgent=True
             context['assessment']=assessment
+            whatsapp_progress.apply(context,assessment)
+            if not urgent and not social_only:
+                # Terse follow-ups can refer to a relevant earlier approved experience.
+                learning_query=whatsapp_progress.learning_question(question,context)
+                with service.lock,service.store.connect() as db:
+                    tips=matching(service,db,learning_query)
+                    lessons=sorted([x for x in experiences(service,db) if match_score(learning_query,x['question'])>0],key=lambda x:match_score(learning_query,x['question']),reverse=True)[:3]
+                    learning_snapshot={x['key']:x['revision'] for x in service.store.all(db,'memory_record')} if sharing else {}
+                context['reviewed_writing_tips']=[{'id':x['id'],'tip':x['tip']} for x in tips]
+                context['approved_experiences']=[{k:x[k] for k in ('id','question','answer','sample_data')} for x in lessons]
+                local_learning_versions=_local_learning_versions(tips,lessons) if not sharing else {}
+                used_shared|={('tip:'+x['id'].removeprefix('SHARED-')) for x in tips}|{('experience:'+x['id'].removeprefix('SHARED-')) for x in lessons}
+                shared_revisions={k:shared_snapshot[k] for k in used_shared if k in shared_snapshot}
+                learning_keys={('tip:'+x['id'].removeprefix('SHARED-')) for x in tips}|{('experience:'+x['id'].removeprefix('SHARED-')) for x in lessons}
+                shared_revisions.update({k:learning_snapshot[k] for k in learning_keys if k in learning_snapshot})
             context['unavailable_details']=assessment.get('unavailable_details',[])
             steps.append('Complaint category and level assessed')
             if not urgent and context['latest_sender']=='CUSTOMER':
@@ -500,7 +518,7 @@ def _process_thread(service,tid):
                    'needs_staff':True,'staff_question':'Review the customer message/photo and provide a verified safe response.','needs_maintenance':False,'sources_used':[],'handling':'TEAM','decision_reason':'The reply or evidence verification could not complete.'}
             steps.append('Staff fallback: AI, research or photo check could not complete')
         if urgent:
-            selected=[];tips=[];shared_revisions={};local_learning_versions={}
+            selected=[];tips=[];lessons=[];shared_revisions={};local_learning_versions={}
         with service.lock,service.store.connect() as db:
             db.execute('BEGIN IMMEDIATE');current=service.store.get(db,'wa_thread',tid);saved_turn=service.store.get(db,'wa_turn',turn['id'])
             live_shared={x['key']:x['revision'] for x in service.store.all(db,'memory_record')}
@@ -536,7 +554,7 @@ def _process_thread(service,tid):
                 if related_request:related_request['photo_context_message_id']=photo_anchor;service.store.put(db,'wa_staff',related_request)
             case=service.store.get(db,'case',current['case_id'])
             out={'id':'WAO-'+digest(turn['id'])[:24],'thread_id':tid,'case_id':current['case_id'],'thread_revision':revision,'case_revision':case['revision'],
-                 'text':draft['reply'],'status':'QUEUED','at':now(),'sources':draft.get('sources_used',[]),'research_sources':context['research_sources'],'steps':steps,'tip_ids':[x['id'] for x in tips],
+                 'text':draft['reply'],'status':'QUEUED','at':now(),'sources':draft.get('sources_used',[]),'research_sources':context['research_sources'],'steps':steps,'tip_ids':draft.get('writing_tip_ids_used',[]) if staff_draft is None else [],
                  'company_evidence':evidence([x for x in selected if x['id'] in draft.get('sources_used',[])]),
                  'assessment':assessment,'staff_destination':case['staff_destination'],'delivery_kind':delivery_kind,'staff_draft':staff_draft,
                  'knowledge_versions':{x['id']:x['version'] for x in selected}}
@@ -550,6 +568,11 @@ def _process_thread(service,tid):
             out['reply_to_message_id']=related_request.get('origin_message_id') if related_request else focused.get('id') if focused.get('direction')=='CUSTOMER' else None
             out['request_revision']=related_request.get('revision',0) if related_request else None
             out['shared_revisions']=shared_revisions;out['local_learning_versions']=local_learning_versions
+            out['learning_provided']={'experience_ids':[x['id'] for x in lessons],'tip_ids':[x['id'] for x in tips]}
+            cited_lessons=[x['id'] for x in lessons if x['id'] in out['sources']]
+            out['experience_ids']=cited_lessons if staff_draft is None else []
+            out['draft_experience_ids']=cited_lessons if staff_draft is not None else []
+            out['support_progress_message_ids']=[m['message_id'] for m in context.get('support_progress',[])]
             scope_hash=hashlib.sha256(tid.encode()).hexdigest()[:24]
             executions=[x for x in service.store.all(db,'native_execution') if x.get('scope_hash')==scope_hash and x['at']>=native_started_at]
             out['native_execution_ids']=[x['id'] for x in executions]
@@ -656,6 +679,13 @@ def deliver(service,out_id):
             candidates=shared_memory.tips(service,db) if shared_memory.enabled(service,db) else service.store.all(db,'reply_learning')
             tips=[x for x in candidates if x['id'] in out.get('tip_ids',[]) and x.get('approved')]
             usage(service,db,case,published['id'],tips)
+            if out.get('experience_ids') or out.get('tip_ids'):
+                service.store.put(db,'wa_learning_usage',{'id':'WAUSE-'+digest(out['id'])[:20],
+                    'case_id':case['id'],'outgoing_id':out['id'],'reply_id':published['id'],
+                    'experience_ids':out.get('experience_ids',[]),'tip_ids':out.get('tip_ids',[]),
+                    'at':now(),'transport':'SIMULATED' if thread['simulated'] else 'WHATSAPP',
+                    'status':out['status'],'native_reply_verified':out.get('native_reply_verified',False)})
+                service.store.event(db,case['id'],'WHATSAPP_LEARNING_CITED',out['id']+': '+', '.join(out.get('experience_ids',[])+out.get('tip_ids',[])))
         service.store.event(db,out['case_id'],'WHATSAPP_'+out['status'],'Simulated customer reply' if thread['simulated'] else 'WhatsApp reply delivery state recorded')
     return out
 

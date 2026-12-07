@@ -226,6 +226,19 @@ class Service:
             result['learning_lesson']=''
             from belive.experience_learning import experiences
             result['learning_experiences']=experiences(self,db)
+            wa_outputs=self.store.all(db,'wa_outgoing')
+            wa_threads={t['id']:t for t in self.store.all(db,'wa_thread')}
+            for example in result['examples']+result['learning_experiences']:
+                lesson_id=example['id'].removeprefix('SHARED-')
+                same=lambda ids:any(i.removeprefix('SHARED-')==lesson_id for i in ids)
+                provided=[o for o in wa_outputs if same(o.get('learning_provided',{}).get('experience_ids',[]))]
+                cited=[o for o in wa_outputs if o.get('staff_draft') is None and same(o.get('experience_ids',[]))]
+                actual=[o for o in cited if o['status'] in {'ACCEPTED','SENT','DELIVERED','READ'} and not wa_threads.get(o['thread_id'],{}).get('simulated',True)]
+                delivered=[o for o in actual if o['status'] in {'DELIVERED','READ'}]
+                example.update(whatsapp_provided_count=len(provided),whatsapp_cited_count=len(actual),
+                               whatsapp_delivered_count=len(delivered),
+                               whatsapp_simulated_count=sum(o['status']=='SIMULATED' for o in cited),
+                               whatsapp_latest_reply=delivered[0]['id'] if delivered else None)
             reactions = self.store.all(db,'reply_learning')
             result['reply_learning']=[item for item in reactions if item['status']!='OBSERVED' or item.get('signal')][:60]
             result['feedback_reactions']={key:sum(item.get('reaction')==key for item in reactions)

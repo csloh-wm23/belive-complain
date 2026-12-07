@@ -12,6 +12,12 @@ from server import make_handler
 from test_backend import FakeAI
 from unittest.mock import patch
 
+def open_whatsapp_settings(page):
+    expect(page.locator('#operatorApp')).to_be_visible()
+    target=page.locator('[data-view=whatsapp-settings]')
+    if not target.is_visible():page.get_by_text('System setup',exact=True).click()
+    target.click()
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp);a=Service(root/'a'/'a.db',FakeAI());b=Service(root/'b'/'b.db',FakeAI())
@@ -42,7 +48,7 @@ def main():
                 pa,pb=pages
                 if repository:
                     expect(pb.locator('#sharedMemoryPanel')).to_contain_text('not live synchronisation');expect(pb.locator('#sharedMemoryPanel')).to_contain_text('GitHub updates contain code only');expect(pb.locator('#sharedMemoryPanel')).to_contain_text('A key alone cannot restore knowledge');expect(pb.locator('#sharedMemoryPanel')).not_to_contain_text('prepared for the next push');pb.get_by_text('Restore on another computer',exact=True).click();pb.locator('#sharedMemoryImportKey').set_input_files(str(rm.key_path(a)));expect(pb.locator('#sharedMemoryNotice')).to_contain_text('Restored 2 knowledge records');expect(pb.locator('#sharedMemoryPanel')).not_to_contain_text('Connect GitHub')
-                pa.locator('[data-view=whatsapp]').click();pa.get_by_text('Company-approved SOP',exact=True).click();f=pa.locator('#waSop');f.locator('[name=title]').fill('Second shared SOP');f.locator('[name=text]').fill('Another fictional approved general rule.');f.locator('[name=source]').fill('Reviewed QA source');f.locator('[name=confirmed]').check();f.locator('button').click();pa.locator('[data-view=memory]').click();expect(pa.locator('#sharedMemoryCounts')).to_contain_text('2 SOP sections',timeout=15000)
+                open_whatsapp_settings(pa);pa.get_by_text('Company-approved SOP',exact=True).click();f=pa.locator('#waSop');f.locator('[name=title]').fill('Second shared SOP');f.locator('[name=text]').fill('Another fictional approved general rule.');f.locator('[name=source]').fill('Reviewed QA source');f.locator('[name=confirmed]').check();f.locator('button').click();pa.locator('[data-view=memory]').click();expect(pa.locator('#sharedMemoryCounts')).to_contain_text('2 SOP sections',timeout=15000)
                 if repository:rm.export(a);rm.restore(b)
                 else:sm.sync(b)
                 pb.evaluate("window.dispatchEvent(new Event('belive:refresh'))");expect(pb.locator('#sharedMemoryCounts')).to_contain_text('2 SOP sections')
