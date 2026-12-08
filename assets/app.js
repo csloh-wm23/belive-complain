@@ -206,10 +206,12 @@ renderDiscoveries();
 if(!sourceForm.contains(document.activeElement))updateSourceFields();
 $('memoryExamples').innerHTML=data.examples.map(f=>`<section class="card example-card">
     <p class="eyebrow">${esc(f.provenance||'Staff-reviewed example')}${f.sample_data?' · Fictional data, not a real customer outcome':''}</p>
-    <div class="card-heading"><strong>${f.public_active?'Public auto-reply active':f.public_question?'Outside the current public lesson set':'Writing example'}</strong>${f.case_id?`<button class="text-button" data-case="${esc(f.case_id)}">Source case ${esc(f.case_id)} ↗</button>`:"<span>Shared team memory</span>"}</div>
+    <div class="card-heading"><strong>${f.public_active?'Approved public guidance':f.public_question?'Outside the current public lesson set':'Writing example'}</strong>${f.case_id?`<button class="text-button" data-case="${esc(f.case_id)}">Source case ${esc(f.case_id)} ↗</button>`:"<span>Shared team memory</span>"}</div>
     ${f.public_question?`<p><b>Matches:</b> ${esc(f.public_question)}</p>`:''}
     <blockquote>${esc(f.text)}</blockquote>
     ${f.public_active?`<p>Website matched cases: <strong>${f.matched_cases}</strong></p>`:''}
+    <p>Current public drafts: matched ${Number(f.public_draft_provided_count||0)}, confirmed used ${Number(f.public_draft_used_count||0)}. Confirmed platform replies using this lesson: ${Number(f.public_posted_used_count||0)}.</p>
+    ${f.public_latest_case?`<button class="text-button" data-case="${esc(f.public_latest_case)}">Open the public draft using this lesson</button>`:''}
     <p>WhatsApp: supplied ${Number(f.whatsapp_provided_count||0)} · cited ${Number(f.whatsapp_cited_count||0)} · delivered ${Number(f.whatsapp_delivered_count||0)}<br>Local simulated reuse: ${Number(f.whatsapp_simulated_count||0)}</p>
     ${f.whatsapp_latest_reply?`<p>Latest delivered reuse: ${esc(f.whatsapp_latest_reply)}</p>`:''}
     ${f.latest_match?`<button class="text-button" data-case="${esc(f.latest_match)}">Latest match ${esc(f.latest_match)} ↗</button>`:''}
@@ -271,6 +273,20 @@ function assessmentPending(c,snapshot=data){
 }
 function publicDraftPending(c){return Boolean(c&&!caseIsTerminal(c)&&((c.public_followup_assessment_pending&&!c.automation_paused&&c.public_followup_assessment?.status!=='FAILED')||['QUEUED','RUNNING'].includes(c.public_reply_job?.status)));}
 function caseWorkState(c){return JSON.stringify([Boolean(assessmentPending(c)),c?.public_reply_job?.status,c?.public_reply_job?.current_input,c?.public_reply_job?.error,c?.public_followup_assessment_pending,c?.public_followup_assessment?.status,c?.public_followup_latest_id]);}
+function publicLearningEvidence(preview){
+    const supplied=preview.learning_provided||{},used=preview.learning_used||{};
+    const experiences=used.experience_ids||[],tips=used.writing_tip_ids||[];
+    const suppliedCount=(supplied.experience_ids||[]).length+(supplied.writing_tip_ids||[]).length;
+    const evidence=used.evidence||[];
+    return `<div class="public-learning-evidence" data-public-learning><p><strong>Reviewed guidance used:</strong> ${experiences.length} approved case lesson(s), ${tips.length} writing tip(s).</p>
+        <p class="muted">${suppliedCount} matched item(s) were provided. Use is counted only when a separate review confirms it in this draft.</p>
+        ${evidence.length?`<details><summary>See the lesson used in this reply</summary>${evidence.map(item=>{
+            const source=[...(data.learning_experiences||[]),...(data.reply_learning||[])].find(x=>x.id.replace(/^SHARED-/,'')===item.id.replace(/^SHARED-/,''));
+            const sample=(preview.learning_sources||[]).find(x=>x.id===item.id)?.sample_data;
+            return `<article class="record-card"><p><strong>${item.kind==='WRITING_TIP'?'Approved writing tip':'Approved case lesson'}</strong>${sample?' · SAMPLE / TEST':''}</p><p class="muted">${esc(item.id)}</p><blockquote>${esc(item.quote)}</blockquote><p>${esc(item.reason)}</p>${source?.case_id?`<button type="button" class="text-button" data-case="${esc(source.case_id)}">Open the source case</button>`:''}</article>`;
+        }).join('')}<p class="muted">This reuses reviewed guidance. It does not retrain the model or prove customer satisfaction.</p></details>`:''}
+        ${!evidence.length?`<p class="muted">${esc(used.explanation||'No reviewed lesson use was confirmed in this draft.')}</p>`:''}</div>`;
+}
 function complaintNextStep(c){
     if(c.test_only)return 'Inspect the assessment and draft below. This is an own-account test; its AI reply cannot be posted or saved as a customer lesson.';
     if(c.entrypoint==='PUBLIC_SOURCE'&&!['CLOSED','SKIPPED','VERIFIED','ANSWERED'].includes(c.status)){
@@ -360,7 +376,7 @@ ${publicSource?`<section class="case-section"><h3>Public reply</h3>
        ${draftPending?`<p class="verification" role="status">${draftJob.status==='RUNNING'?'Hermes is preparing your reply. It will appear here automatically.':'Your reply is queued. Hermes will prepare it automatically.'}</p>`:''}
        ${['FAILED','STALE'].includes(draftJob.status)?`<p class="error" role="status">${esc(draftJob.error||'The automatic draft did not finish. You can retry below.')}</p>`:''}
        ${preview&&!previewCurrent?`<details><summary>Earlier saved draft</summary><p>This is an earlier draft. Hermes uses the current assessment and customer details for the next version.</p><p>${esc(preview.text)}</p></details>`:''}
-       ${previewCurrent?`<label>Reply to ${esc(platformName)}${c.platform==='THREADS'?' · maximum 500 characters':''}<textarea id="publicReplyText" maxlength="3000">${esc(preview.text)}</textarea></label><small>Generated by ${esc(preview.agent)}</small>`:!draftPending?'<p>The tailored reply will appear here once the complaint assessment and draft checks finish.</p>':''}
+       ${previewCurrent?`<label>Reply to ${esc(platformName)}${c.platform==='THREADS'?' · maximum 500 characters':''}<textarea id="publicReplyText" maxlength="3000">${esc(preview.text)}</textarea></label><small>Generated by ${esc(preview.agent)}</small>${publicLearningEvidence(preview)}`:!draftPending?'<p>The tailored reply will appear here once the complaint assessment and draft checks finish.</p>':''}
        ${canPreview?`<div class="case-actions">${c.test_only?'':`<button type="button" class="primary" data-send-public="${esc(c.id)}" ${posting.ready&&previewCurrent&&!draftPending?'':'disabled'}>Send reply to ${esc(platformName)}</button>`}${['FAILED','STALE'].includes(draftJob.status)&&!draftPending?`<button type="button" data-public-preview="${esc(c.id)}">Retry draft</button>`:''}</div>${c.test_only?'':'<p class="muted">Pressing Send reply approves this exact text for public posting on '+esc(platformName)+'. Preparing or editing a draft does not send it.</p>'}<p class="muted">${esc(posting.reason)}</p>`:''}
        ${posted?`<p role="status"><strong>${esc(platformName)} reply: ${esc(posted.status)}</strong> · ${esc(posted.detail||'Check the original source for delivery details.')}</p>${posted.reply_url&&/^https:\/\//.test(posted.reply_url)?`<a href="${esc(posted.reply_url)}" target="_blank" rel="noopener noreferrer">Open posted reply</a>`:''}`:''}
        ${(c.public_followups||[]).length?`<details><summary>Customer follow-ups (${c.public_followups.length})</summary>${c.public_followups.map(item=>`<p class="muted">${item.provenance==='OFFICIAL_API_PUBLIC_FOLLOWUP'?'Collected automatically from '+esc(platformName):'Recorded by staff'} · ${esc(new Date(item.created_at).toLocaleString())}</p><p>${esc(item.text)}</p>${item.source_url?`<a href="${esc(item.source_url)}" target="_blank" rel="noopener noreferrer">Open observed reply</a>`:''}`).join('')}</details>`:''}

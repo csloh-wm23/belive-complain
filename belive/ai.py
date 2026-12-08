@@ -152,6 +152,15 @@ class SupportAI:
             props = {key:{'type':'boolean'} for key in ('safe','grounded','model_compatible','uncertainty')}
             props['unsupported_claims'] = {'type':'array','items':{'type':'string'}}
             shape = {'type':'object','properties':props,'required':list(props),'additionalProperties':False}
+        if role == 'Public Learning Review Agent':
+            props = {key:{'type':'boolean'} for key in ('grounded','safe','uncertainty')}
+            props['unsupported_claims'] = {'type':'array','items':{'type':'string'}}
+            use = {'id':{'type':'string'},'quote':{'type':'string'},'reason':{'type':'string'}}
+            ids = [item['id'] for item in context.get('approved_learning',[])]
+            if ids:use['id']['enum'] = ids
+            props['uses'] = {'type':'array','maxItems':len(ids), 'items':{
+                'type':'object','properties':use,'required':list(use),'additionalProperties':False}}
+            shape = {'type':'object','properties':props,'required':list(props),'additionalProperties':False}
         if role == 'Customer Conversation Agent':
             shape={'type':'object','properties':{
                 'response':{'type':'string'},'needs_staff':{'type':'boolean'},
@@ -181,6 +190,7 @@ class SupportAI:
             examples=[{'version_id':e['id'],'approved_reply':e['text']} for e in examples],
             home=self.home,max_steps=5,response_schema=shape,observer=self.execution_observer,role=role)
     def public_reply_preview(self, context):
+        from belive import public_learning
         instruction = (
             'Write the COMPLETE public reply in BeLive’s voice for staff review. Return exactly {"reply":"..."}. '
             'Use natural, case-specific wording, usually two to four short sentences. There is no fixed opener or footer. '
@@ -228,6 +238,16 @@ class SupportAI:
                             'error code again. Briefly explain that reliable applicable guidance could not be '
                             'confirmed, then ask one relevant question about the symptoms or checks already tried '
                             'so the existing staff review can continue. Do not claim staff action occurred.')
+        if context.get('approved_learning'):
+            instruction += (
+                ' Current staff-approved GENERAL experiences and reviewed writing tips are supplied in approved_learning. '
+                'Apply only directly relevant advice or wording improvements to this actual conversation. '
+                'These are reviewed general examples, not new company policy, property facts, a completed repair, '
+                'a diagnosis or proof that a past action happened here. Never copy private facts or unrelated requirements. '
+                'Safe general informational guidance can support a next step; exact device procedures still require '
+                'the supplied applicable manufacturer evidence. Do not repeat already failed advice. '
+                'For HIGH/STAFF_ONLY use communication tips only: acknowledge the concern and retain staff handling, '
+                'without troubleshooting. Do not include learning IDs or citations in the customer-facing reply.')
         result = self.generate('Public Reply Preview Agent', instruction, context, [])
         if not isinstance(result,dict) or set(result) != {'reply'} or not isinstance(result['reply'],str):
             raise ValueError('AI_INVALID_PLAN')
@@ -250,7 +270,7 @@ class SupportAI:
                 raise ValueError('AI_UNSAFE_OUTPUT')
         if re.search(r'\b(?:open|remove|unscrew).{0,30}(?:panel|casing)|\b(?:bypass|bridge).{0,25}(?:lock|interlock|fuse)|\blive (?:wires?|wiring)\b',reply,re.I):
             raise ValueError('AI_UNSAFE_OUTPUT')
-        return reply
+        return public_learning.ReviewedReply(reply, public_learning.review(self, context, reply))
 
     def reply_improvement(self,question,reply,customer_feedback):
         result=self.generate('Reply Feedback Learning Agent',

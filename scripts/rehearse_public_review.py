@@ -120,7 +120,7 @@ def capture_ui(service, directory, case_id):
             expect(page.locator('#caseDetail')).to_contain_text(expected_level)
             expect(page.locator('#caseDetail')).to_contain_text(expected_team)
             expect(page.locator('#publicReplyText')).to_have_value(expected_preview)
-            assert page.get_by_role('button',name='Publish to Google',exact=True).is_disabled()
+            assert page.get_by_role('button',name='Send reply to Google',exact=True).is_disabled()
             page.locator('#caseAssessment').screenshot(path=str(directory/'public-assessment.png'))
             page.locator('#publicReplyText').locator('..').locator('..').screenshot(path=str(directory/'public-reply-preview.png'))
             page.locator('#caseDialog').screenshot(path=str(directory/'public-case-evidence.png'))
@@ -136,6 +136,8 @@ def main():
     parser.add_argument('--run-live',action='store_true',help='Authorise headless public reads and configured paid native-model calls.')
     parser.add_argument('--review-url',default=DEFAULT_REVIEW_URL,help='Individual permitted Google review URL; defaults to the verified BeLive example.')
     parser.add_argument('--capture-ui',action='store_true',help='Save headless screenshots of the isolated saved case after a successful rehearsal.')
+    parser.add_argument('--settings-database',type=Path,help='Read model configuration from this selected BeLive database without copying credentials.')
+    parser.add_argument('--settings-root',type=Path,help='Optional BeLive installation root for its private environment fallback.')
     args=parser.parse_args()
     if not args.run_live:
         print('No live action. Use --run-live to read selected public BeLive reviews headlessly and run native Hermes in an isolated workspace.')
@@ -145,7 +147,10 @@ def main():
     from belive.workflow import complaint_level
     from belive.hermes_native import runtime_info
     from belive.workspace import selected_database
-    active_database=selected_database()
+    if args.settings_root:
+        from belive import settings as settings_module
+        settings_module.ROOT=args.settings_root.resolve()
+    active_database=args.settings_database or selected_database()
     settings=configured_settings(active_database)
     saved=read_saved(active_database,args.review_url)
     historical,listing,source_rows=saved['historical'],saved['listing'],saved['source_rows']

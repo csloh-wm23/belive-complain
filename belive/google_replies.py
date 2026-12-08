@@ -42,6 +42,9 @@ def publish(service,p,actor,key):
             return attempts[0]['result']
         case=service.store.get(db,'case',p.get('id'))
         require(case['revision']==p.get('revision'),'Case changed; reload before posting')
+        if case.get('public_reply_preview',{}).get('learning_fingerprint'):
+            from belive import public_learning
+            require(public_learning.current(service,db,case),'Approved learning changed; prepare a fresh reply before posting')
         ready=readiness(service.store,db,case);require(ready['ready'],ready['reason'])
         if case.get('google_reply',{}).get('status')=='POSTED' and case['google_reply']['text']==text:return case['google_reply']
         name=resource(case);description=case['description']
@@ -60,10 +63,15 @@ def publish(service,p,actor,key):
         require(not existing or existing==text or p.get('replace_existing') is True,'This review already has a company reply. Explicitly allow replacing it before posting')
         if existing==text:receipt=review['reviewReply']
         else:
+            with service.lock,service.store.connect() as db:
+                current=service.store.get(db,'case',case['id'])
+                if current.get('public_reply_preview',{}).get('learning_fingerprint'):
+                    from belive import public_learning
+                    require(public_learning.current(service,db,current),'Approved learning changed; no reply was posted')
             sending=True
             receipt=request_json(url+'/reply',token,payload={'comment':text},method='PUT')
         require(receipt.get('comment')==text and isinstance(receipt.get('updateTime'),str),'Google posting result could not be confirmed')
-        result.update(status='POSTED',google_update_time=receipt['updateTime'],detail='Google confirmed the reply. Check the original review for public display.')
+        result.update(status='POSTED',posted_at=now(),google_update_time=receipt['updateTime'],detail='Google confirmed the reply. Check the original review for public display.')
     except Exception as exc:
         rejected=isinstance(exc,HTTPError) and 400<=exc.code<500
         status='UNKNOWN' if sending and not rejected else 'FAILED'

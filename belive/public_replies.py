@@ -8,7 +8,7 @@ import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 
-from belive import google_replies, public_preview
+from belive import google_replies, public_preview, public_learning
 from belive.connectors import request_json, THREADS_API, FACEBOOK_COMMENT_LIMIT
 from belive.credentials import get_value
 from belive.store import bounded, digest, now
@@ -147,7 +147,7 @@ def _eligibility(service, case, db):
                and not assessment.get('uncertainty'), 'Assess this complaint before sending a public reply.')
         followups = [x for x in service.store.all(db, 'public_followup') if x.get('case_id') == case['id']]
         followups.sort(key=lambda x: x['created_at'])
-        _check(public_preview.is_current(case, followups), 'Prepare a fresh reply for the current source and customer follow-up before sending.')
+        _check(public_learning.current(service, db, case, followups), 'Prepare a fresh reply for the current source, customer follow-up and approved learning before sending.')
         previous = case.get('public_reply') or {}
         _check(previous.get('status') not in {'SENDING', 'UNKNOWN'}, 'A previous send is unconfirmed. Check the original platform; do not retry it.')
         _check(previous.get('status') != 'PENDING' or (previous.get('container_id')
@@ -214,8 +214,21 @@ def _save(service, case_id, attempt, result, event=None):
         service.store.put(db, 'case', case)
         attempt['result'] = dict(result)
         service.store.put(db, 'public_reply_attempt', attempt)
+        if result.get('status') == 'POSTED' and result.get('receipt_id'):
+            usage = result.get('learning_used') or {}
+            tips = [{'id': identifier} for identifier in usage.get('writing_tip_ids', [])]
+            from belive.reply_learning import usage as record_usage
+            record_usage(service, db, case, 'PUBLIC-REPLY:' + result['platform'] + ':' + result['receipt_id'], tips)
         if event: service.store.event(db, case_id, event, result.get('detail', result['stage']))
         return case['revision']
+
+
+def _learning_check(service, db, case):
+    assessment = case.get('analysis') or {}
+    _check(case.get('status') not in CLOSED and assessment.get('report_type') == 'COMPLAINT'
+           and assessment.get('relevance') == 'SUPPORT' and not assessment.get('uncertainty')
+           and _provenance(service, db, case) and public_learning.current(service, db, case),
+           'The case or approved learning changed before sending. Prepare and review a fresh reply.')
 
 
 def publish(service, p, actor, key):
@@ -269,6 +282,13 @@ def publish(service, p, actor, key):
                 'detail': 'Checking the exact source and company account before sending.'}
         service.store.put(db, 'public_reply_request', {'id': request_id, 'fingerprint': payload_hash, 'attempt_id': attempt['id']})
         result.update(status='SENDING' if reusable else 'PENDING', stage='PREFLIGHT')
+        preview = case['public_reply_preview']
+        result['learning_provided'] = preview.get('learning_provided', public_learning.provided([]))
+        result['learning_used'] = preview.get('learning_used', public_learning.unused()) if text == preview['text'] else {
+            **public_learning.unused(), 'explanation': 'Staff edited the draft. This exact edited text was not re-reviewed for lesson use.'}
+        if case.get('public_collection_binding'):
+            result['public_collection_binding'] = {k: case['public_collection_binding'].get(k) for k in
+                ('platform', 'resource', 'source_author_key', 'original_source_id', 'platform_root_id', 'source_id')}
         case['public_reply'] = dict(result);case['revision'] += 1
         reserved_revision = case['revision']
         service.store.put(db, 'case', case)
@@ -282,8 +302,11 @@ def publish(service, p, actor, key):
                 with service.store.connect() as db:
                     live = service.store.get(db, 'case', case['id'])
                     _check(live['revision'] == reserved_revision, 'Case changed before sending. No reply was sent.')
+                    _learning_check(service, db, live)
                 receipt = google_replies.publish(service, {**p, 'revision': reserved_revision}, actor, 'public-' + digest(key))
             result.update(receipt, platform=platform, target_label=LABELS[platform], stage='COMPLETE')
+            if result.get('status') == 'POSTED':
+                result.setdefault('posted_at', now())
         else:
             token = get_value('BELIVE_' + platform + '_TOKEN', database=service.store.path)
             version = get_value('BELIVE_FACEBOOK_VERSION', database=service.store.path) if platform == 'FACEBOOK' else ''
@@ -292,13 +315,14 @@ def publish(service, p, actor, key):
                 with service.store.connect() as db:
                     live = service.store.get(db, 'case', case['id'])
                     _check(live['revision'] == reserved_revision and _provenance(service, db, live), 'Case changed before sending. No reply was sent.')
+                    _learning_check(service, db, live)
                 if platform == 'FACEBOOK':
                     result.update(status='SENDING', stage='POST_COMMENT')
                     _save(service, case['id'], attempt, result, 'PUBLIC_REPLY_SENDING')
                     writing = True
                     receipt = _api('https://graph.facebook.com/' + version + '/' + binding['target'] + '/comments', token, {'message': text})
                     _check(_object_id(receipt.get('id')), 'The platform did not return a confirmed reply ID.')
-                    result.update(status='POSTED', stage='COMPLETE', receipt_id=receipt['id'], detail='Facebook confirmed the new reply ID. Check the original source for public display.')
+                    result.update(status='POSTED', stage='COMPLETE', receipt_id=receipt['id'], posted_at=now(), detail='Facebook confirmed the new reply ID. Check the original source for public display.')
                 else:
                     if not result.get('container_id'):
                         result.update(status='SENDING', stage='CREATE_CONTAINER')
@@ -322,12 +346,14 @@ def publish(service, p, actor, key):
                         result.update(status='FAILED', stage='CONTAINER_FAILED', retryable_container=False, detail='Threads did not prepare this container. A new approved attempt is needed.')
                     else:
                         _check(state == 'FINISHED', 'The saved container is not confirmed ready; check Threads before another attempt.')
+                        with service.store.connect() as db:
+                            _learning_check(service, db, service.store.get(db, 'case', case['id']))
                         result.update(status='SENDING', stage='PUBLISH_CONTAINER')
                         _save(service, case['id'], attempt, result, 'PUBLIC_REPLY_SENDING')
                         writing = True
                         receipt = _api(THREADS_API + account + '/threads_publish', token, {'creation_id': result['container_id']})
                         _check(_object_id(receipt.get('id')), 'The platform did not return a confirmed reply ID.')
-                        result.update(status='POSTED', stage='COMPLETE', receipt_id=receipt['id'], detail='Threads confirmed the new reply ID. Check the original source for display or pending reply approval.')
+                        result.update(status='POSTED', stage='COMPLETE', receipt_id=receipt['id'], posted_at=now(), detail='Threads confirmed the new reply ID. Check the original source for display or pending reply approval.')
     except Exception as exc:
         rejected = isinstance(exc, _Rejected) or isinstance(exc, HTTPError) and 400 <= exc.code < 500
         platform_detail = _platform_error_detail(platform, result['stage'], exc)

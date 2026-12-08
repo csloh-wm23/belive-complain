@@ -4,7 +4,7 @@ import os
 import secrets
 import threading
 
-from belive import public_preview
+from belive import public_preview, public_learning
 from belive.ai import FAILURE_MESSAGES, failure_code
 from belive.credentials import credential_scope
 from belive.store import digest, now, redact
@@ -38,7 +38,7 @@ def _inputs(service, db, case):
     followups = service.public_followups(db, case['id'])
     value = {'format_version': public_preview.VERSION,
              'source_version': (case.get('source_versions') or [None])[-1],
-             'context': public_preview.context(case, followups)}
+             'context': public_preview.context(case, followups, public_learning.select(service, db, case, followups))}
     return digest(json.dumps(value, sort_keys=True, ensure_ascii=False)), followups
 
 
@@ -56,7 +56,7 @@ def status(service, db, case):
     if not job and not eligible(case):
         return None
     fingerprint, followups = _inputs(service, db, case)
-    current = public_preview.is_current(case, followups)
+    current = public_learning.current(service, db, case, followups)
     if job:
         result = _describe(job, case, fingerprint, current)
         if job['status'] == 'QUEUED' and case.get('automation_paused') and not job.get('manual'):
@@ -110,7 +110,7 @@ def _recover(service, db):
             continue
         case = service.store.get(db, 'case', job['id'])
         fingerprint, followups = _inputs(service, db, case)
-        completed = job['input_fingerprint'] == fingerprint and public_preview.is_current(case, followups)
+        completed = job['input_fingerprint'] == fingerprint and public_learning.current(service, db, case, followups)
         job.update(status='COMPLETE' if completed else 'FAILED', error='' if completed else _INTERRUPTED,
                    error_code='' if completed else 'INTERRUPTED', updated_at=now(), finished_at=now())
         service.store.put(db, KIND, job)
@@ -135,7 +135,7 @@ def _queue(service, db, case, actor, manual):
         return None
     if not manual and case.get('automation_paused'):
         return None
-    if not manual and public_preview.is_current(case, followups):
+    if not manual and public_learning.current(service, db, case, followups):
         return None
     if old and old['input_fingerprint'] == fingerprint:
         if old['status'] == 'QUEUED':

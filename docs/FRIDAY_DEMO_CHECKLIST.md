@@ -1,62 +1,79 @@
-# Rehearsal checklist
+# Demo readiness and rehearsal checklist
 
-This public checklist contains non-identifying outcomes and reproduction steps. Personal presenter information, meeting details, customer text, exact case/lesson identifiers, original-review links and per-case screenshots belong in the private runbook.
+Start with [the public complaint guide](LOH_PUBLIC_COMPLAINT_DEMO.md) for the public-monitoring presentation. [The shared operating guide](FYP_DEMO_GUIDE.md) covers the support presenter. Keep credentials, exact local cases, original customer text and private SOP evidence in the private runbook.
 
-## Measured outcomes
+## What the demonstration should prove
 
-| Check | Actual result | Limit |
-|---|---|---|
-| Regression suite | **297 tests passed**, zero failures, errors or skips. | Workflow tests are not an answer-accuracy score. |
-| Headless browser checks | WhatsApp, approved knowledge, connection settings, complaint handling and learning checks passed. | Local UI validation is not external service delivery. |
-| Native support-policy scenarios | Three labelled simulated scenarios produced SIMPLE, MODERATE and HIGH with explained decisions; **15 actual native model calls**. | SIMPLE answered supported information; MODERATE/HIGH sent acknowledgements with substantive staff drafts. No Meta delivery. |
-| Completed-case learning | A verified closed fictional case produced an approved redacted lesson; a later matching native reply cited it. Learning phase used **27 calls**. | Staff facts, outcome and approval were scripted test activity. Baseline was already useful; no quality/satisfaction improvement percentage. |
-| Photo | Native observation retained visible test text and uncertainty; **six calls**. | Synthetic test image, not a verified real appliance diagnosis. |
-| Official-source research | Bounded native research returned allowed official-domain citations; **two calls**. | Generic technical query only, no tenant conversation or private company text sent to search. |
-| Public collection | Signed-out headless reads returned **two unique low-rated written reviews** from duplicate input. Repeat import preserved one source/case per review. | Selected visible public content, not all reviews or API permission. No promise of ten results. |
-| Public assessment and preview | Two distinct native roles made **four calls**; actual result was MODERATE with staff handling and a source-specific preview. | No public response/customer message sent. Exact-source evidence stays private. |
-| Connection settings | Encrypted database model settings passed a real native connection check. Secret fields remained blank on readback. | Model readiness does not verify company platform permissions or WhatsApp delivery. |
-
-The complete support rehearsal used 35 calls: 27 learning, six photo, two research. The search provider's nested request is separate. Do not add overlapping test groups or model calls into a quality score. Executions recorded official native Hermes `run_agent.AIAgent`, runtime version and actual tool use with GPT-6 Luna as model provider; direct Decisions generation was off.
+| Requirement | Show this evidence |
+|---|---|
+| Collect a public complaint | Permitted source, captured text, original item link, platform identity and immutable version. Name the official API, browser or manual route actually used. |
+| Explain the decision | Complaint/Enquiry/non-support, category, SIMPLE/MODERATE/HIGH, reported facts behind the level and configured staff destination. A negative rating alone is not danger. |
+| Two distinct agents | Actual native Complaint Analysis and Public Reply Preview executions. Hermes runs the loop; GPT-6 Luna supplies the model. |
+| Useful current response | Automatic current draft tailored to the report, with relevant missing details or supported next steps. |
+| Continue the same conversation | Provider-bound same-author answer attached to the existing case, then updated assessment/draft. A manual observation is a labelled fallback. |
+| Reviewed learning | Checked completed source, approved general item, and a later reply's exact quote showing actual use. Supplying a lesson is different from using it. |
+| Staff responsibility | MODERATE remains visible to staff; HIGH/danger takes priority. A reply does not prove work was done. |
 
 ## Before presenting
 
-- [ ] Start BeLive, check the selected database and use its own staff account.
-- [ ] Run **Test AI connection** and inspect actual native execution.
-- [ ] Select labelled `friday-` rehearsal conversations by generic topic: routine information, shared-appliance fault and prolonged access/security concern. Local identifiers differ on another installation.
-- [ ] Show the actual decision/reason/route, customer acknowledgement versus held staff assistance, and current approved citations.
-- [ ] Open permitted review evidence and confirm its original link privately. Name saved evidence as saved evidence when live collection is unavailable.
-- [ ] Trace a checked completed test case to its approved general lesson, then the later matching citation.
-- [ ] Show the same-question baseline and lesson-assisted reply without inventing a score.
-- [ ] Show photo uncertainty, official research evidence, outcome tracking and local alerts.
-- [ ] Keep public replies as previews and simulated output labelled SIMULATED.
-- [ ] Remove personal/contact/case details and private agreement contents from shared screenshots.
+- [ ] Start BeLive with the intended database and its own staff account.
+- [ ] Run **System setup → AI & knowledge → Connection settings → Test AI connection**. Inspect the actual current result and native execution; key presence alone is insufficient.
+- [ ] Restore permitted knowledge privately on another computer. Confirm its current approved records before testing learning.
+- [ ] Open **Public reviews** and check the source, history window and last successful scan. A saved source is not a successful read.
+- [ ] Use **Collect feedback now**. Name an existing saved review as saved evidence rather than a new crawl.
+- [ ] Open the complaint and show its source, assessment, route and current **Public reply**. Queued, failed or outdated drafts are not the latest answer.
+- [ ] If a permitted later same-author reply exists, collect again and show its attachment to that same case. Another author must not be merged into it.
+- [ ] Expand the reply's learning/source evidence. Separate supplied items from independently reviewed quotes showing use.
+- [ ] For customer reaction, use the confirmed sent reply and linked later answer in **Self-learning → Improve replies from customer feedback**. Review a proposed general correction before approving it.
+- [ ] Keep public replies in draft during read-only testing. **Send reply to platform** is a separate deliberate public write.
+- [ ] For an authorised send, inspect its stored result. **POSTED** requires a receipt; **UNKNOWN** must not be blindly retried.
+- [ ] Keep private names, contacts, source documents and account details out of shared screenshots.
 
-## Reproduce on another computer
+## Recorded evidence and its limits
 
-Before pulling an older installation, export reviewed knowledge and copy its archive plus matching recovery key to safe private storage outside the checkout. Retain that computer's own `.env`, data/database and credential key. Code updates remove the formerly tracked archive and do not carry later knowledge changes.
+These are separate groups, not one accuracy study. Retain their dates and fixtures.
 
-Install native Hermes, configure an authorised model connection, and obtain permitted knowledge files privately. Place the archive at `knowledge/team-memory.enc.json` **before** importing the matching key under **Self-learning → Team knowledge backup → Restore on another computer**. Key alone cannot restore a missing archive. Confirm restoration before these paid live rehearsals. See [private transfer instructions](SHARED_MEMORY.md).
+| Evidence group | Recorded result | Limit |
+|---|---|---|
+| December 8 final backend regression | **706 checks passed**, zero failures/errors. | Workflow regressions, not AI answer accuracy or customer outcomes. |
+| December 8 native connection | Real native Hermes response passed the connection check with OpenAI GPT-6 Luna. | Model readiness is separate from platform delivery. |
+| December 8 native public learning | **39 recorded completed calls across five native roles**. An approved solved-case lesson was used on the same question and a later matching complaint. A reaction-derived approved tip was used in a later draft; revocation invalidated the earlier draft. | Fictional noise scenario, scripted closure/approval and synthetic stored send receipt; no new public send. Earlier feedback calls before observer instrumentation are excluded, so 39 is not a complete cost total. Failed checkpoints were retained and overlap that resumed count. |
+| December 8 fresh Google review | A chosen one-star review read live with its exact link; bounded batch returned two one-star items. Current assessment was MAINTENANCE/MODERATE/Support team. **Six native calls across three roles**; headless UI passed. | One chosen review assessed, no public reply sent. This is separate from the historical four-call rehearsal. |
+| December 8 learning UI | **12 headless checks passed**, including supplied versus used, quoted evidence, counters and revoked-draft controls. | Fictional data and mocked boundaries; UI checks do not add independent native quality samples. |
+| December 8 read-only platform check | Facebook and Threads passed nine API reads in total. Facebook returned one eligible item and checked one bound case; neither platform yielded a matched later answer. | No active-database writes or external posts. This is current read access, not new live nested-follow-up acceptance. |
+| December 7 backend regression | **658 checks passed**. | Not model quality or live delivery. |
+| December 7 affected public suite | **178 checks passed**. | Overlaps the backend checks; not additional independent customer samples. |
+| December 7 browser follow-ups | **37 checks and nine server-invariant groups passed** in headless Chrome with fictional data. | Zero new model/platform calls and zero posts; no new live nested-reply acceptance. |
+| December 7 public-reply browser checks | **27 checks and six server-invariant groups passed**. | Not publishing permission or a real receipt. |
+| Earlier scheduled collection trial | A labelled Facebook customer comment and Threads test reply received scheduled native assessment/drafts under a temporary one-minute schedule. | Not continuous fifteen-minute uptime, production demand or completed repair. |
+| Earlier Google browser capture | Two unique low-rated written reviews and duplicate protection. | Not official API access, complete history or ten guaranteed results. |
+| Earlier native public rehearsal | Two roles, four calls and a tailored MODERATE draft. | Not a required label for every complaint, delivery or satisfaction improvement. |
+| Earlier completed-case learning | Checked fictional source, approved general guidance and a later native citation. | Not model retraining or real repair verification. |
 
-Deliberately opt in:
+Historical scores and failed checks remain unchanged. [The results checklist](CHAPTER5_EVIDENCE.md) separates model evaluation, regression, live reads, generation and receipts.
+
+## Connections needing their own acceptance
+
+| Connection | Evidence required |
+|---|---|
+| New automatic public follow-ups | Permitted later customer answer, verified author/parent binding, same case, new native assessment/current draft. Fixtures alone are insufficient. |
+| Google official API | Company OAuth/location authorisation, enabled source and observed read. Browser imports are separate. |
+| Facebook/Threads test resources | Current successful scan and actual receipt for a deliberate send. Earlier access does not guarantee current tokens; test resources differ from company production. |
+| Real company WhatsApp | Verify the demonstration installation's supported onboarding, signed webhook, incoming message, same-chat response and delivery evidence while preserving the phone app. Simulator is local QA; another computer's earlier proof does not establish this installation's delivery. |
+| External staff alerts | This installation needs an authorised destination and confirmed receipt. Local queue visibility alone is insufficient. |
+| Production service | Hosting, access control, monitoring, retention and ownership. A local server/repository is not hosting. |
+
+## Reproduce privately
+
+Before pulling an older installation, export knowledge and preserve its archive plus matching recovery key outside the checkout. Retain local `.env`, database and credential key. Code updates do not synchronise knowledge.
+
+Install Hermes and configure an authorised model. Privately place the archive at `knowledge/team-memory.enc.json` **before** importing its matching key in **Self-learning → Team knowledge backup → Restore on another computer**. A key alone cannot restore a missing archive. See [private transfer](SHARED_MEMORY.md).
+
+Earlier opt-in rehearsals use isolated labelled workspaces:
 
 ```sh
 python scripts/rehearse_native_support.py --run-live --phase all
 python scripts/rehearse_public_review.py --run-live --capture-ui
 ```
 
-Without `--run-live`, these scripts perform no live work. They use isolated labelled workspaces. The public script accepts `--review-url "INDIVIDUAL_GOOGLE_REVIEW_URL"` for a permitted source. It needs no old local case ID. Missing live content and no matching saved capture produce BLOCKED without invented reviews. Active-database model settings are used in memory, not copied into reports or the test credentials table.
-
-Retain detailed output privately and use the private operator account for its own isolated workspace. Do not assume another computer has the same local database, credentials or case links. See [the operating guide](FYP_DEMO_GUIDE.md).
-
-## Still blocked externally
-
-| Integration | Acceptance evidence still required |
-|---|---|
-| Real company WhatsApp | Authorised business/number access, supported onboarding preserving the Business phone app, HTTPS webhook, incoming message, same-chat reply and signed delivery receipt. |
-| Scheduled Google Business Profile | Permitted location/project access, authorised token, enabled source and observed live scan. |
-| Facebook / Threads | Permitted Page/post, required read permissions and observed live scan. |
-| External staff notifications | Configured authorised destination/gateway and confirmed receipt. |
-| Public responses | Remain draft/preview during testing. |
-| Production hosting | Deployment, identity, operational monitoring and retention plan. A repository is not a running hosted service. |
-
-Do not mark blocked connections passed. Use [the results/methodology checklist](CHAPTER5_EVIDENCE.md) for non-identifying report content.
+Without `--run-live`, no live work occurs. Live calls can incur charges. The public script accepts `--review-url "INDIVIDUAL_GOOGLE_REVIEW_URL"`; no old case ID is required. Missing live content and no matching saved capture must remain BLOCKED. Neither script alone proves the newer live nested follow-up path.

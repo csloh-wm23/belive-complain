@@ -65,6 +65,19 @@ class PublicReplyHttpTests(unittest.TestCase):
             self.assertEqual(self.request('/api/public-reply', {}, {'X-CSRF-Token': 'old-token'})[0], 403)
             publish.assert_not_called()
 
+    def test_stale_csrf_consumes_bounded_body_without_decoding_or_dispatching_it(self):
+        from urllib.error import HTTPError
+        from urllib.request import Request,urlopen
+        with patch('belive.public_replies.publish') as publish:
+            for _ in range(5):
+                request=Request(self.url+'/api/public-reply',data=b'not valid JSON '*512,
+                    headers={'Cookie':self.cookie,'Content-Type':'application/json','X-CSRF-Token':'stale-token'})
+                with self.assertRaises(HTTPError) as response:
+                    urlopen(request,timeout=5)
+                self.assertEqual(response.exception.code,403)
+                self.assertEqual(json.loads(response.exception.read())['code'],'STALE_CSRF')
+            publish.assert_not_called()
+
     def test_background_draft_progress_is_exposed_without_claiming_platform_access(self):
         self.s.ai.public_reply_preview = Mock(side_effect=ValueError('AI_INVALID_PLAN'))
         code, body = self.request('/api/intake', {

@@ -56,6 +56,10 @@ def main():
                 row.get_by_role('button',name='Approve & use writing tip',exact=True).click()
                 expect(row).to_contain_text('Approved for relevant future replies',timeout=20000)
                 with service.store.connect() as db:before=service.store.all(db,'message')
+                row.locator('summary',has_text='More feedback options').click()
+                staff.wait_for_timeout(5600)
+                expect(row.locator('details')).to_have_attribute('open','')
+                expect(row.get_by_role('button',name='Test improved reply',exact=True)).to_be_visible()
                 row.get_by_role('button',name='Test improved reply',exact=True).click()
                 expect(row).to_contain_text('New draft using the reviewed tip',timeout=20000)
                 with service.store.connect() as db:assert service.store.all(db,'message')==before
@@ -72,6 +76,7 @@ def main():
                 output=ROOT/'artifacts';output.mkdir(exist_ok=True)
                 staff.screenshot(path=str(output/'feedback-writing-tips.png'),full_page=True)
                 row=staff.locator(f'[data-reply-feedback="{item_id}"]')
+                row.locator('details').evaluate('(node)=>node.open=true')
                 row.get_by_role('button',name='Reject / revoke tip',exact=True).click()
                 expect(row).to_contain_text('Tip revoked',timeout=20000)
                 from belive.reply_learning import matching

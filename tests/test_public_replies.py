@@ -10,7 +10,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
-from belive import public_preview, public_replies as replies
+from belive import public_preview, public_replies as replies, public_learning
 from belive.store import Store, digest, now
 
 
@@ -101,6 +101,69 @@ class PublicRepliesTests(unittest.TestCase):
         result = replies.eligibility(self.service, self.current())
         self.assertTrue(result['ready']);self.assertFalse(result['publishing_verified'])
         self.assertEqual(result['target_label'], 'Threads');self.net.assert_not_called()
+
+    def learned_preview(self):
+        entries = [{'id':'TIP-FIXTURE', 'kind':'WRITING_TIP', 'text':'Acknowledge the precise problem before asking a useful question.',
+                    'category':'MAINTENANCE','sample_data':False,'content_hash':'fixture-content'}]
+        patcher = patch('belive.public_learning.select', side_effect=lambda *args: list(entries))
+        patcher.start(); self.addCleanup(patcher.stop)
+        with self.service.store.connect() as db:
+            case = self.current()
+            case['public_reply_preview'].update(text='I am sorry this specific issue is still unresolved.',
+                input_fingerprint=public_preview.fingerprint(public_preview.context(case, [], entries)),
+                learning_fingerprint=public_learning.fingerprint(entries),
+                learning_provided={'experience_ids':[],'writing_tip_ids':['TIP-FIXTURE']},
+                learning_used={'experience_ids':[],'writing_tip_ids':['TIP-FIXTURE'],
+                    'evidence':[{'id':'TIP-FIXTURE','kind':'WRITING_TIP','quote':'this specific issue is still unresolved',
+                                 'reason':'The reply acknowledges the exact reported unresolved issue.'}],
+                    'explanation':'Fictional separate review confirmed this actual quote.'})
+            case['public_collection_binding']={'platform':'THREADS','resource':'111/threads',
+                'source_author_key':'THREADS:fixture-customer','original_source_id':'333','platform_root_id':'222','source_id':'SRC-THREADS'}
+            self.service.store.put(db,'case',case)
+        return entries
+
+    def test_learning_withdrawal_blocks_send_before_any_platform_request(self):
+        entries = self.learned_preview(); entries.clear()
+        with self.assertRaisesRegex(ValueError,'approved learning'): self.send()
+        self.net.assert_not_called()
+
+    def test_learning_withdrawal_during_source_preflight_blocks_every_write(self):
+        entries = self.learned_preview(); self.profile_hook = entries.clear
+        result = self.send()
+        self.assertEqual(result['status'],'FAILED'); self.assertEqual(self.writes(),[])
+        self.assertIn('approved learning changed',result['detail'])
+
+    def test_learning_withdrawal_after_container_creation_never_publishes_container(self):
+        entries = self.learned_preview()
+        def withdraw(url, *args, **kwargs):
+            result = self.api(url,*args,**kwargs)
+            if urlsplit(url).path.endswith('/444'): entries.clear()
+            return result
+        self.net.side_effect = withdraw
+        result = self.send()
+        self.assertNotEqual(result['status'],'POSTED')
+        self.assertEqual(len(self.writes()),1)
+        self.assertTrue(self.writes()[0][0].endswith('/threads'))
+
+    def test_exact_unedited_posted_reply_records_reviewed_tip_use_and_receipt_time(self):
+        self.learned_preview()
+        text = self.current()['public_reply_preview']['text']
+        payload = self.payload(); payload['text'] = text
+        result = self.send(payload)
+        self.assertEqual(result['status'],'POSTED'); self.assertTrue(result['posted_at'])
+        self.assertEqual(result['public_collection_binding']['platform'],'THREADS')
+        self.assertEqual(result['learning_used']['writing_tip_ids'],['TIP-FIXTURE'])
+        with self.service.store.connect() as db:
+            used = self.service.store.all(db,'reply_tip_usage')
+        self.assertEqual(len(used),1); self.assertEqual(used[0]['reply_id'],'PUBLIC-REPLY:THREADS:555')
+
+    def test_staff_edit_does_not_inherit_draft_usage_or_posted_tip_counter(self):
+        self.learned_preview()
+        result = self.send()
+        self.assertEqual(result['status'],'POSTED')
+        self.assertEqual(result['learning_used']['writing_tip_ids'],[])
+        self.assertIn('Staff edited',result['learning_used']['explanation'])
+        with self.service.store.connect() as db: self.assertEqual(self.service.store.all(db,'reply_tip_usage'),[])
 
     def test_threads_uses_exact_reply_target_then_publishes_saved_container(self):
         before = self.current()

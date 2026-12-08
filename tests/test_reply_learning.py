@@ -1,7 +1,9 @@
 import secrets
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from belive.service import Service
 from belive import reply_learning
 from test_backend import FakeAI
@@ -126,6 +128,42 @@ class ReplyLearningTests(unittest.TestCase):
         learning.execute(self.s,entry['id'])
         with self.s.store.connect() as db:run=self.s.store.get(db,'learning_run',entry['id'])
         self.assertEqual(run['status'],'COMPLETE');self.assertEqual(run['improved']['writing_tip_used']['id'],item['id'])
+
+    def test_new_native_feedback_instances_record_analysis_safety_and_preview_execution(self):
+        from belive.ai import SupportAI
+        from belive.settings import Settings
+        item=self.feedback()
+        self.s.settings=Settings(llm_model='fixture-native-model',llm_api_key='fixture-not-a-real-key')
+        self.s.ai=SupportAI(self.s.settings,Path(self.tmp.name)/'original-memory')
+        roles=[]
+        def native(messages,settings,**kwargs):
+            role=kwargs['role'];roles.append(role)
+            self.assertTrue(callable(kwargs.get('observer')),'The isolated native feedback executor lost its observer')
+            kwargs['observer']({'engine':'hermes-native','agent_class':'run_agent.AIAgent','version':'fixture-version',
+                'commit':'fixture-commit','api_calls':1,'executed_tools':['read_case_context'],'role':role,
+                'provider':'openai','model':'fixture-native-model','api_key':'DO-NOT-STORE-FIXTURE-SECRET'})
+            if role=='Reply Feedback Learning Agent':
+                result={'reaction':'DISSATISFIED','tone':'FRUSTRATED','cause':'COMMUNICATION',
+                    'reason':'The fictional reply requested irrelevant location details already addressed.',
+                    'tip':'Acknowledge what the customer said and ask what help they need before requesting location.'}
+            elif role=='Safety Review Agent':result={'grounded':True,'safe':True,'uncertainty':False,'unsupported_claims':[]}
+            elif role=='Learning Reply Agent':result={'reply':'I understand you need general help. What would you like us to address?'}
+            else:raise AssertionError('Unexpected native fixture role '+role)
+            return {'text':json.dumps(result)}
+        with patch('belive.ai.runtime_python',return_value='fixture-python'), \
+             patch('belive.ai.native_request',side_effect=native), \
+             patch('belive.hosted_ai.generate',side_effect=AssertionError('A direct model bypass is forbidden')):
+            reply_learning.execute(self.s,item['id'])
+            self.tip_action('approve',tip=self.rows()[0]['tip'],confirmed=True)
+            reply_learning.execute(self.s,item['id'])
+            self.tip_action('test');reply_learning.execute(self.s,item['id'])
+        self.assertEqual(self.rows()[0]['status'],'APPROVED');self.assertEqual(self.rows()[0]['preview_status'],'READY')
+        self.assertEqual(roles,['Reply Feedback Learning Agent','Safety Review Agent','Learning Reply Agent','Safety Review Agent'])
+        with self.s.store.connect() as db:events=self.s.store.all(db,'native_execution')
+        self.assertEqual(len(events),4)
+        self.assertEqual(sorted(e['role'] for e in events),sorted(roles))
+        self.assertTrue(all(e['agent_class']=='run_agent.AIAgent' and e['api_calls']==1 for e in events))
+        self.assertNotIn('DO-NOT-STORE-FIXTURE-SECRET',json.dumps(events))
 
     def test_private_property_tip_is_not_reused_for_other_properties_or_public_cases(self):
         self.cmd('condo',dict(id='PRIVATE-C',name='Private test property',rules='Verified fictional support guidance only.',confirmed=True))

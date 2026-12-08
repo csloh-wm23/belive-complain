@@ -68,7 +68,7 @@ Open **AI assessment** and show:
 | MODERATE | AI can assist, while staff reviews substantive handling. |
 | HIGH | Staff priority; immediate danger bypasses routine troubleshooting. |
 
-The current measured public rehearsal produced MODERATE and staff handling. That is one actual result, not a required label for every negative review. A low star rating alone does not determine severity.
+The recorded public rehearsals produced MODERATE and staff handling on their selected reports. That is an observed result, not a required label for every negative review. A low star rating alone does not determine severity.
 
 ## Show the automatic reply draft
 
@@ -77,7 +77,7 @@ The current measured public rehearsal produced MODERATE and staff handling. That
 3. Explain how the preview acknowledges the reported concern and asks a useful next question. An appliance complaint can ask for its exact brand/model and display code instead of repeating a generic contact-support sentence. Private details stay private and the draft promises no work or resolution.
 4. Open **More reply options** to show **Rewrite reply** and **Copy reply**. A failed generation displays **Retry draft**. An earlier saved draft remains labelled as earlier evidence and cannot be sent as the current response.
 
-The measured native run used four model calls across those two roles. It saved a tailored preview and did not send a public response or customer message. Detailed source identifiers and screenshots stay private.
+The earlier measured native run used four model calls across those two roles. The fresh December 8 Google run used six across analysis, conditional diagnostic details and preview. Both saved local responses without a public send. Detailed source identifiers and screenshots stay private.
 
 ## Review the exact destination before sending
 
@@ -111,11 +111,31 @@ Automatic attachment uses the checked public-source relationship only; it does n
 
 ## Demonstrate reviewed learning
 
-Show a completed test case's reply, checked outcome and reviewed general lesson. Then show the matching lesson in a later request's actual citation and wording. The solved-case rehearsal proves this trace with genuine model replies and explicitly fictional staff outcomes. Same-question baseline and lesson-assisted answers were both useful; no quality percentage is claimed.
+Use a checked completed case with useful general guidance, then show its later use in a public draft:
+
+1. Open its actual saved reply and checked outcome. Under **Teach future replies**, fill **Reply as the customer should see it** and **General question this answers (for public reuse)**. Confirm it is safe for any customer, contains no private/property/account details, and choose **Save corrected lesson**. An unconfirmed inactive-customer closure is not a solved learning source.
+2. Find that current item under **Self-learning**. Use an explicitly approved general case lesson or unscoped communication tip; merely closing a case does not approve all its content. SAMPLE guidance is restricted to labelled sample cases and must not influence an ordinary real public complaint.
+3. Collect or record a genuinely matching new complaint. Wait for its native assessment and current public draft. An unrelated request should not force a lesson match.
+4. Inspect **Reviewed guidance used: X approved case lesson(s), Y writing tip(s).** Matched items provided to the writer appear separately. Open **See the lesson used in this reply** to show its source, exact reply quote and the independent native review's reason. Providing an item is not evidence that the answer used it.
+5. Rejection, correction or reopening withdraws old reusable guidance. A draft depending on changed guidance becomes outdated and must not be sent as current.
+
+HIGH cases can use suitable communication tips for acknowledgement and handover, but receive no routine troubleshooting from past experiences. MODERATE retains staff visibility. Reviewed guidance is not a replacement for current company facts or exact manufacturer evidence.
+
+The counters distinguish matched/provided drafts, independently reviewed draft use and confirmed public posts using the exact reviewed text. Editing the reply before sending does not automatically carry the old use claim into the posted-use count. None of these counts is a satisfaction score.
+
+To show reaction-informed learning, open **Self-learning → Improve replies from customer feedback** after a confirmed sent reply and its linked provider-observed customer answer. Communication/unclear dissatisfaction can produce a proposed general correction. Review/edit it, confirm it contains no private facts or unverified promises, then choose **Approve & use writing tip**. A safety check must pass before reuse. Pure service-action dissatisfaction can remain an observation without a writing lesson. Inspect actual use on a later matching draft. Do not publish a test response merely to manufacture this demonstration.
+
+The earlier solved-case rehearsal has genuine native replies with explicitly fictional staff outcomes. Its baseline and lesson-assisted answers were both useful; no overall quality percentage is claimed. The current public consumer has separate verification and must not rescore that historical run. This is reviewed retrieval, not weight retraining or measured tenant satisfaction.
+
+On another computer, privately restored guidance does not bring over the original customer conversation or case history. A source-case link works only when that case exists in the selected database. Inspect the approved shared item and current quoted use, or create a separate labelled test case locally; do not expect the source-code pull to recreate someone else's cases or account.
 
 Use the [shared operating guide](FYP_DEMO_GUIDE.md) for staff review and closure. Legacy formatting exercises are separate from completed-case knowledge reuse.
 
 ## Reproduce safely
+
+The December 8 isolated native learning check used a shared-corridor noise example, rather than a Wi-Fi-only script. It recorded a baseline without approved learning, approved solved-case guidance, same-question reuse, later matching reuse and a reviewed reaction-derived writing tip. Exact output quotes showed both the case lesson and communication tip being applied; revocation then made the prior draft outdated. There were 39 recorded completed native calls across five roles, with earlier unobserved feedback calls excluded and failed checkpoints retained. The customer messages, closure/approval and historical send receipt were fictional fixtures; no new public post was made. This is evidence of reviewed-content reuse, not a quality score or a newly observed live customer round trip.
+
+Those cases live in a private isolated rehearsal database. They are not automatically installed in the normal dashboard or another computer by pulling code. Use the private runbook to inspect saved evidence, or follow the normal steps above with the selected database's own labelled test case.
 
 ```sh
 python scripts/rehearse_public_review.py --run-live --capture-ui

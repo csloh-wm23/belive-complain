@@ -28,6 +28,9 @@ def add(service,db,case,reply,customer,question,*,signal=True,explicit_unresolve
 def discover(service,db,case_id=None):
     for case in service.store.all(db,'case'):
         if case_id and case['id']!=case_id:continue
+        if case.get('entrypoint')=='PUBLIC_SOURCE' and case.get('platform') in {'FACEBOOK','THREADS'}:
+            from belive.public_reaction_learning import discover as discover_public
+            discover_public(service,db,case)
         if case.get('whatsapp_thread_id'):
             discover_whatsapp(service,db,case,inspect_reaction=case_id is not None and getattr(service.ai,'checks_feedback_reactions',False))
             continue
@@ -122,6 +125,7 @@ def execute(service,item_id):
         experience=relevant[0] if relevant else {'question':item['question'],'answer':''}
     error='';error_type='';value=None
     ai=SupportAI(service.settings,service.store.path.parent/'hermes_memory/reply-feedback'/item_id) if isinstance(service.ai,SupportAI) else service.ai
+    if isinstance(ai,SupportAI):ai.execution_observer=service.record_native_execution
     try:
         if testing:
             value=ai.experience_reply(item['question'],{**experience,'writing_tip':item['tip'],
@@ -159,6 +163,8 @@ def execute(service,item_id):
         elif approving:current.update(status='APPROVED',approved=True,error='')
         else:
             dissatisfied = value['reaction']=='DISSATISFIED'
+            if current.get('source_kind')=='PUBLIC_PLATFORM_REACTION' and value['cause']=='SERVICE_ACTION':
+                value['tip']=''  # Unfinished service work is not repaired by changing wording.
             status = 'PROPOSED' if dissatisfied and value['tip'] else 'OBSERVED'
             current.update(status=status,signal=dissatisfied,**value,error='')
         current['revision']+=1;service.store.put(db,'reply_learning',current)

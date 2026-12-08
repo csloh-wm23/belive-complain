@@ -176,9 +176,9 @@ class Service:
             from belive.conversations import conversation
             for case in result['cases']:
                 case['conversation']=conversation(self.store,db,case)
-                from belive import public_preview
+                from belive import public_learning
                 case['public_followups']=self.public_followups(db,case['id'])
-                case['public_preview_current']=public_preview.is_current(case,case['public_followups'])
+                case['public_preview_current']=public_learning.current(self,db,case,case['public_followups'])
                 from belive import public_draft_jobs
                 case['public_reply_job']=public_draft_jobs.status(self,db,case)
                 case['can_contact_customer']=bool(case['tenant_id'] or self.has_complaint_access(db,case,browser_only=True))
@@ -228,6 +228,19 @@ class Service:
             result['learning_experiences']=experiences(self,db)
             wa_outputs=self.store.all(db,'wa_outgoing')
             wa_threads={t['id']:t for t in self.store.all(db,'wa_thread')}
+            public_drafts=[c for c in result['cases'] if c.get('entrypoint')=='PUBLIC_SOURCE'
+                           and c.get('public_preview_current')]
+            public_posts=[a['result'] for a in self.store.all(db,'public_reply_attempt')
+                          if a.get('result',{}).get('status')=='POSTED']
+            def public_learning_counts(identifier,kind):
+                field='experience_ids' if kind=='EXPERIENCE' else 'writing_tip_ids'
+                matches=lambda ids:any(x.removeprefix('SHARED-')==identifier.removeprefix('SHARED-') for x in ids)
+                supplied=[c for c in public_drafts if matches(c['public_reply_preview'].get('learning_provided',{}).get(field,[]))]
+                used=[c for c in public_drafts if matches(c['public_reply_preview'].get('learning_used',{}).get(field,[]))]
+                posted={(p.get('platform'),p.get('receipt_id')) for p in public_posts if p.get('receipt_id')
+                        and matches(p.get('learning_used',{}).get(field,[]))}
+                return {'public_draft_provided_count':len(supplied),'public_draft_used_count':len(used),
+                        'public_posted_used_count':len(posted),'public_latest_case':used[0]['id'] if used else None}
             for example in result['examples']+result['learning_experiences']:
                 lesson_id=example['id'].removeprefix('SHARED-')
                 same=lambda ids:any(i.removeprefix('SHARED-')==lesson_id for i in ids)
@@ -239,6 +252,7 @@ class Service:
                                whatsapp_delivered_count=len(delivered),
                                whatsapp_simulated_count=sum(o['status']=='SIMULATED' for o in cited),
                                whatsapp_latest_reply=delivered[0]['id'] if delivered else None)
+                example.update(public_learning_counts(example['id'],'EXPERIENCE'))
             reactions = self.store.all(db,'reply_learning')
             result['reply_learning']=[item for item in reactions if item['status']!='OBSERVED' or item.get('signal')][:60]
             result['feedback_reactions']={key:sum(item.get('reaction')==key for item in reactions)
@@ -246,8 +260,10 @@ class Service:
             usages=self.store.all(db,'reply_tip_usage')
             signals=self.store.all(db,'reply_learning')
             for item in result['reply_learning']:
-                matched=[u for u in usages if item['id'] in u['tip_ids']]
+                matched=[u for u in usages if any(t.removeprefix('SHARED-')==item['id'].removeprefix('SHARED-') for t in u['tip_ids'])]
                 item['provided_count']=len(matched)
+                item['support_provided_count']=sum(not u['reply_id'].startswith('PUBLIC-REPLY:') for u in matched)
+                item.update(public_learning_counts(item['id'],'WRITING_TIP'))
                 item['latest_case']=matched[0]['case_id'] if matched else None
                 item['negative_after_use']=sum(any(s['case_id']==u['case_id'] and s['reply_id']==u['reply_id']
                                                        and s.get('signal',True) for s in signals) for u in matched)
@@ -763,7 +779,7 @@ class Service:
                       key=lambda item:item['created_at'])
 
     def prepare_public_preview(self, case_id, revision, actor):
-        from belive import public_preview, public_diagnostics
+        from belive import public_preview, public_diagnostics, public_learning
         from belive.public_followup_jobs import blocked
         with self.lock, self.store.connect() as db:
             case = self.store.get(db, 'case', case_id)
@@ -775,7 +791,9 @@ class Service:
             require(assessment.get('report_type') == 'COMPLAINT' and assessment.get('relevance') == 'SUPPORT'
                     and not assessment.get('uncertainty') and case['status'] not in {'CLOSED', 'SKIPPED', 'VERIFIED', 'ANSWERED'},
                     'A confirmed, active public complaint assessment is required')
-            context = public_preview.context(case,self.public_followups(db,case_id))
+            followups = self.public_followups(db,case_id)
+            learning = public_learning.select(self,db,case,followups)
+            context = public_preview.context(case,followups,learning)
             input_fingerprint = public_preview.fingerprint(context)
         try:
             diagnostic = public_diagnostics.prepare(self,context)
@@ -798,8 +816,13 @@ class Service:
             db.execute('BEGIN IMMEDIATE')
             current = self.store.get(db, 'case', case_id)
             require(current['revision'] == revision, 'Case changed. Refresh it before preparing a preview.')
+            current_followups = self.public_followups(db,case_id)
+            require(public_learning.select(self,db,current,current_followups) == learning
+                    and public_preview.fingerprint(public_preview.context(current,current_followups,learning)) == input_fingerprint,
+                    'Case changed. Reviewed learning or source details changed while preparing the preview.')
+            usage = getattr(reply,'learning_usage',public_learning.unused())
             current['public_reply_preview'] = {
-                'text': reply, 'agent': 'Public Reply Preview Agent', 'at': now(),
+                'text': str(reply), 'agent': 'Public Reply Preview Agent', 'at': now(),
                 'source_version': current['source_versions'][-1],
                 'format_version':public_preview.VERSION,'input_fingerprint':input_fingerprint,
                 'research_state':diagnostic['state'],'device_details':diagnostic['details'],
@@ -807,10 +830,17 @@ class Service:
                 'checked_sources':diagnostic.get('checked_sources',[]),
                 'research_clarification':diagnostic.get('clarification',''),
                 'diagnostic_review':diagnostic.get('review_feedback'),
+                'learning_provided':public_learning.provided(learning),
+                'learning_used':usage,
+                'learning_fingerprint':public_learning.fingerprint(learning),
+                'learning_sources':[{k:x[k] for k in ('id','kind','category','sample_data','content_hash')} for x in learning],
             }
             current['revision'] += 1
             self.store.put(db, 'case', current)
             self.store.event(db, case_id, 'PUBLIC_REPLY_PREVIEW', actor + ' generated a local preview for staff review')
+            if usage['evidence']:
+                self.store.event(db,case_id,'PUBLIC_PREVIEW_LEARNING_USED',
+                                 json.dumps({'experience_ids':usage['experience_ids'],'writing_tip_ids':usage['writing_tip_ids']},sort_keys=True))
         return current['public_reply_preview']
 
     def analyse(self,case_id):

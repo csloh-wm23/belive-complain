@@ -14,7 +14,7 @@ This guide explains the two presenter roles without publishing local accounts, c
 
 | Presenter | Start | Show |
 |---|---|---|
-| Public-monitoring presenter | Public reviews | A permitted source, collection route, complaint decision, level/reason, staff destination and tailored preview. |
+| Public-monitoring presenter | Public reviews | A permitted source, collection, explained decision, current reply, bound customer follow-up and quoted reviewed-learning evidence. |
 | Support presenter | WhatsApp support | The private conversation, ticket, approved knowledge, AI answer or staff handover and reviewed lesson reuse. |
 
 The website is staff operations/contact entry. Once the authorised real integration is verified, customers receive support in the same WhatsApp chat. Until then, clearly label a simulator demonstration as local QA; do not claim it reached a real customer.
@@ -61,11 +61,19 @@ Say: “After a case is solved and checked, staff can approve a useful general l
 
 The completed-case rehearsal has genuine native replies and later lesson reuse, with scripted fictional staff review/outcomes and SAMPLE / TEST labels. Both baseline and lesson-assisted answers can be useful; do not invent an improvement percentage. **Legacy demo writing tips** measure formatting only and are not the main proof of support quality.
 
+For a public reply, inspect **Reviewed guidance used** and expand **See the lesson used in this reply**. The matched items supplied to the writer are shown separately. A separate native review must identify the exact reply quote applying a current lesson or tip before the interface counts it as used. No match or no observed use is an honest result; do not choose unrelated advice to force a demonstration. HIGH handling permits suitable communication tips, with staff responsibility preserved and routine troubleshooting excluded.
+
+If a customer is still unhappy after a confirmed public send, **Self-learning → Improve replies from customer feedback** links the answer to the actual posted response. A proposed communication correction needs staff approval before reuse. A service-action observation can remain without a writing tip, because unfinished maintenance is not automatically a writing problem. Rejecting a tip or changing its source evidence withdraws the old approval.
+
 Keep detailed per-case proof private. The model is unchanged: this is retrieval-based learning, not weight retraining or verified long-term customer satisfaction.
 
 ## Public-monitoring presenter
 
-Follow [the public complaint guide](LOH_PUBLIC_COMPLAINT_DEMO.md). Name the route actually used: browser collection, official API or manual intake. Show original-source evidence privately and keep all external responses in preview.
+Follow [the public complaint guide](LOH_PUBLIC_COMPLAINT_DEMO.md). The normal path is **Public reviews → Collect feedback now → open case → AI assessment → Public reply**. Assessment and eligible current drafting run automatically; retry controls are for recovery. Name the browser/API/manual route actually used and show original-source evidence privately.
+
+For a permitted later Facebook/Threads answer, collect again. Provider-verified author and parent-chain evidence can attach it to the same case, then queue reassessment and the updated draft. The saved schedule runs the same bounded check. Missing/conflicting identity uses the labelled manual fallback. It never joins a public author to a private WhatsApp identity automatically.
+
+Keep external responses in preview for read-only testing. A deliberate **Send reply to platform** writes to the selected exact item after current-source/account checks. Inspect the saved receipt; posting does not complete staff work or close a complaint. Google browser imports alone cannot enable official Google sending.
 
 ## Reproduce and report
 

@@ -333,11 +333,14 @@ def make_handler(service,tasks=None):
             path=urlsplit(self.path).path;route=path.removeprefix('/api/')
             website=path=='/api/website/complaints'
             portal=website or path in {'/api/demo/session','/api/portal/intake','/api/portal/update','/api/portal/feedback','/api/website/complaint-recovery','/api/portal/verify-email'}
-            if not portal and not hmac.compare_digest(self.headers.get('X-CSRF-Token',''),csrf):return self.json(403,{'error':'Invalid operator token','code':'STALE_CSRF'})
             try:
                 size=int(self.headers.get('Content-Length','0'))
                 if not 1<=size<=(8000000 if route=='wa_simulate' else 64000):raise ValueError('Request too large')
-                p=json.loads(self.rfile.read(size));key=self.headers.get('Idempotency-Key','')
+                raw=self.rfile.read(size)
+                # Consume the bounded body before rejection, avoiding a Windows
+                # TCP reset that can hide the CSRF response from the browser.
+                if not portal and not hmac.compare_digest(self.headers.get('X-CSRF-Token',''),csrf):return self.json(403,{'error':'Invalid operator token','code':'STALE_CSRF'})
+                p=json.loads(raw);key=self.headers.get('Idempotency-Key','')
                 if not isinstance(p,dict):raise ValueError('JSON object required')
                 if portal:
                     if path=='/api/portal/verify-email':

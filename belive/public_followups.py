@@ -211,6 +211,8 @@ def record(service,db,source,item):
     case['public_followup_latest_id']=stable;case['revision']+=1
     if not terminal or needs_assessment:case['updated_at']=observed
     service.store.put(db,'case',case)
+    from belive.public_reaction_learning import discover as capture_reaction
+    capture_reaction(service,db,case)
     service.store.event(db,case['id'],'PUBLIC_FOLLOWUP_UPDATED' if previous else 'PUBLIC_FOLLOWUP_COLLECTED',
                         'Official same-author thread reply saved as immutable evidence; no external reply sent')
     return {'handled':True,'changed':True,'case_id':case['id'],'followup_id':stable,'needs_assessment':needs_assessment}
