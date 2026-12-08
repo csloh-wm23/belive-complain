@@ -54,7 +54,25 @@ def documents(service,db):return records(service,db,'document') if enabled(servi
 
 
 def experiences(service,db):
-    return [{**x,'id':'SHARED-'+x['id'],'case_id':None,'provenance':'Shared approved experience'+(' · SAMPLE / TEST' if x.get('sample_data') else '')} for x in records(service,db,'experience') if x.get('enabled')]
+    from belive.relevance import sample_case
+    feedback=service.store.all(db,'feedback')
+    by_id={item['id']:item for item in feedback};latest={}
+    for item in feedback:latest.setdefault(item['case_id'],item)
+    cases={case['id']:case for case in service.store.all(db,'case')}
+    result=[]
+    for item in records(service,db,'experience'):
+        if not item.get('enabled'):continue
+        local=by_id.get(item['id']);case=cases.get(local.get('case_id')) if local else None
+        # Resolve display navigation locally; never add case records to shared knowledge.
+        current=bool(local and case and latest.get(case['id'])==local
+            and local.get('verdict')=='CORRECTED' and local.get('public_question')
+            and local['public_question']==item.get('question') and local.get('text')==item.get('answer')
+            and case.get('status')=='CLOSED' and case.get('closure_reason')!='CUSTOMER_INACTIVE'
+            and case.get('category')==item.get('category')
+            and sample_case(case)==bool(item.get('sample_data')))
+        result.append({**item,'id':'SHARED-'+item['id'],'case_id':case['id'] if current else None,
+            'provenance':'Shared approved experience'+(' · SAMPLE / TEST' if item.get('sample_data') else '')})
+    return result
 
 
 def tips(service,db):

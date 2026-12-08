@@ -123,4 +123,88 @@ class SharedMemoryTests(unittest.TestCase):
         self.assertEqual(self.rows(self.b,'wa_staff'),[])
         self.assertEqual(self.rows(self.b,'wa_outgoing')[0]['status'],'SIMULATED')
 
+
+class SharedExperienceSourceTests(unittest.TestCase):
+    """Source links are local display metadata, not shared customer history."""
+    QUESTION='How should I document repeated noise in the shared corridor?'
+    ANSWER='Record the dates and approximate times, affected shared area and whether it is happening now. Avoid confrontation and private details.'
+
+    def setUp(self):
+        from types import SimpleNamespace
+        from belive.store import Store
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.service=SimpleNamespace(store=Store(Path(self.tmp.name)/'local.db'),public_lessons=lambda db:{})
+        self.case={'id':'CASE-LOCAL','title':'[TEST] Fictional corridor noise','description':self.QUESTION,
+                   'category':'HOUSE_RULES','status':'CLOSED','closure_reason':'STAFF_VERIFIED'}
+        self.feedback={'id':'EXP-LOCAL','case_id':self.case['id'],'verdict':'CORRECTED',
+                       'public_question':self.QUESTION,'text':self.ANSWER}
+        self.value={'id':'EXP-LOCAL','question':self.QUESTION,'answer':self.ANSWER,
+                    'category':'HOUSE_RULES','sample_data':True,'enabled':True}
+        self.record={'id':'experience:EXP-LOCAL','key':'experience:EXP-LOCAL','kind':'experience',
+                     'value':self.value,'revision':1,'updated_at':'2030-01-01','actor':'Fixture reviewer'}
+        with self.service.store.connect() as db:
+            self.service.store.put(db,'memory_connection',{'id':'shared','backend':'repository'})
+            self.service.store.put(db,'memory_record',self.record)
+            self.service.store.put(db,'case',self.case)
+            self.service.store.put(db,'feedback',self.feedback)
+
+    def experience(self):
+        with self.service.store.connect() as db:return sm.experiences(self.service,db)[0]
+
+    def test_current_matching_local_source_links_without_exporting_case(self):
+        with self.service.store.connect() as db:before=self.service.store.get(db,'memory_record',self.record['id'])
+        item=self.experience()
+        self.assertEqual(item['id'],'SHARED-EXP-LOCAL');self.assertEqual(item['case_id'],'CASE-LOCAL')
+        with self.service.store.connect() as db:
+            self.assertEqual(self.service.store.get(db,'memory_record',self.record['id']),before)
+            shared=sm.records(self.service,db,'experience')[0]
+        self.assertNotIn('case_id',shared);self.assertNotIn('description',shared);self.assertNotIn('verification',shared)
+
+    def test_remote_or_missing_local_case_does_not_get_guessed_source(self):
+        with self.service.store.connect() as db:db.execute("DELETE FROM objects WHERE kind='feedback'")
+        self.assertIsNone(self.experience()['case_id'])
+        with self.service.store.connect() as db:
+            self.service.store.put(db,'feedback',self.feedback)
+            db.execute("DELETE FROM objects WHERE kind='case'")
+        self.assertIsNone(self.experience()['case_id'])
+
+    def test_changed_content_or_scope_cannot_link_stale_shared_copy(self):
+        changes=({'question':'How should a different issue be reported?'},
+                 {'answer':'This reviewed answer changed after the earlier shared copy.'},
+                 {'category':'OTHER'},{'sample_data':False})
+        for change in changes:
+            with self.subTest(change=change):
+                with self.service.store.connect() as db:
+                    self.service.store.put(db,'memory_record',{**self.record,'value':{**self.value,**change}})
+                self.assertIsNone(self.experience()['case_id'])
+
+    def test_latest_rejection_or_replacement_suppresses_old_source_link(self):
+        for verdict in ('REJECTED','CORRECTED'):
+            with self.subTest(verdict=verdict):
+                with self.service.store.connect() as db:
+                    self.service.store.put(db,'feedback',{**self.feedback,'id':'EXP-LATER','verdict':verdict})
+                self.assertIsNone(self.experience()['case_id'])
+
+    def test_unsolved_or_unconfirmed_inactive_closure_has_no_source_link(self):
+        for change in ({'status':'IN_PROGRESS'}, {'status':'CLOSED','closure_reason':'CUSTOMER_INACTIVE'}):
+            with self.subTest(change=change):
+                with self.service.store.connect() as db:self.service.store.put(db,'case',{**self.case,**change})
+                self.assertIsNone(self.experience()['case_id'])
+
+    def test_local_display_link_does_not_change_public_learning_fingerprint(self):
+        from belive import public_learning,public_preview
+        target={'id':'CASE-LATER','title':'[TEST] Later corridor noise','description':self.QUESTION,
+                'platform':'FACEBOOK','entrypoint':'PUBLIC_SOURCE','category':'HOUSE_RULES',
+                'severity':'MEDIUM','analysis':{}}
+        with self.service.store.connect() as db:
+            linked=public_learning.select(self.service,db,target)
+            self.assertEqual(sm.experiences(self.service,db)[0]['case_id'],'CASE-LOCAL')
+            db.execute("DELETE FROM objects WHERE kind='feedback'")
+            remote=public_learning.select(self.service,db,target)
+            self.assertIsNone(sm.experiences(self.service,db)[0]['case_id'])
+        self.assertTrue(linked);self.assertEqual(linked,remote)
+        self.assertEqual(public_learning.fingerprint(linked),public_learning.fingerprint(remote))
+        self.assertEqual(public_preview.fingerprint(public_preview.context(target,[],linked)),
+                         public_preview.fingerprint(public_preview.context(target,[],remote)))
+
 if __name__=='__main__':unittest.main()
