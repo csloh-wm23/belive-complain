@@ -319,6 +319,68 @@ class Service:
         notification=self.enqueue(db,c['id'],'STAFF_ALERT',reason,c['staff_destination']) if notify else None
         automation.handover_receipt(self.store,db,c)
         return notification
+    def update_public_source(self,db,source,item):
+        """Version a verified original edit without guessing between customer histories."""
+        text=bounded(item.get('text'),10,6000);platform=source['platform'];identifier=item.get('id')
+        cases=[c for c in self.store.all(db,'case') if c.get('platform')==platform and c.get('source_id')==identifier]
+        if not cases:return {'handled':False}
+        fingerprint=digest(text)
+        case=cases[0] if len(cases)==1 else None
+        current=self.store.get(db,'source',source['id'])
+        binding=(case or {}).get('public_collection_binding') or {}
+        registered=(case or {}).get('public_test_registration') or {}
+        bound=bool(case and binding.get('source_id')==source['id'] and binding.get('platform')==platform
+            and binding.get('resource')==source['resource'] and binding.get('original_source_id')==identifier
+            and binding.get('source_author_key')==item.get('source_author_key')
+            and binding.get('platform_root_id')==item.get('platform_root_id'))
+        if case and case.get('public_test_fixture'):
+            bound=bool(case.get('public_test_source_id')==source['id'] and registered.get('comment_id')==identifier
+                and registered.get('author_key')==item.get('source_author_key')
+                and registered.get('parent_id')==item.get('platform_root_id'))
+        previous=db.execute('SELECT platform,source_id,hash FROM sources WHERE id=?',
+            (case['source_versions'][-1],)).fetchone() if case and case.get('source_versions') else None
+        valid=bool(case and case.get('entrypoint')=='PUBLIC_SOURCE' and not case.get('tenant_id')
+            and current.get('enabled') is True and current.get('authorised') is True
+            and current.get('platform')==platform and current.get('resource')==source['resource']
+            and item.get('provider_verified') is True and item.get('source_author_key')
+            and item.get('platform_root_id') and item.get('parent_source_id')==item.get('platform_root_id')
+            and bound and previous and previous['platform']==platform and previous['source_id']==identifier
+            and previous['hash']==digest(case['description']) and not case.get('public_followup_assessment_pending'))
+        if not valid:
+            key='PSE-'+digest(json.dumps([platform,identifier,fingerprint,sorted(c['id']for c in cases)],sort_keys=True))[:24]
+            if not db.execute("SELECT 1 FROM objects WHERE kind='public_source_conflict' AND id=?",(key,)).fetchone():
+                self.store.put(db,'public_source_conflict',{'id':key,'source_id':source['id'],'platform':platform,
+                    'original_source_id':identifier,'content_hash':fingerprint,'case_ids':sorted(c['id']for c in cases),
+                    'status':'OPEN','at':now(),'reason':'Changed source has ambiguous or unverified history; no case was merged or created.'})
+                for candidate in cases:self.store.event(db,candidate['id'],'PUBLIC_SOURCE_EDIT_CONFLICT',key+': staff should review source identity/history')
+            return {'handled':True,'changed':False,'conflict':True}
+        if case['description']==text:return {'handled':True,'changed':False,'case':case}
+        row=db.execute('SELECT id FROM sources WHERE platform=? AND source_id=? AND hash=?',(platform,identifier,fingerprint)).fetchone()
+        version=row['id'] if row else db.execute('INSERT INTO sources(platform,source_id,hash,body,created_at) VALUES(?,?,?,?,?)',
+            (platform,identifier,fingerprint,json.dumps({'title':case['title'],'text':text}),now())).lastrowid
+        self.store.version(db,'public_source_case_state',{'id':case['id'],'version':case['revision'],
+            **{k:case.get(k)for k in('description','source_versions','status','analysis','category','severity','owner','handoff','verification','closure_reason')}})
+        terminal=case['status'] in {'CLOSED','VERIFIED','ANSWERED','SKIPPED'}
+        if terminal:
+            self.record_reopen(db,case);case.pop('closed_at',None);case.pop('closure_reason',None);case.pop('waiting_since',None)
+            case['verification']=''
+            self.store.put(db,'feedback',{'id':uid('STYLE'),'case_id':case['id'],'text':'','verdict':'REJECTED','share':False,'at':now()})
+            self.store.event(db,case['id'],'PUBLIC_SOURCE_EDIT_REOPENED','Edited original requires staff review; previous reusable guidance withdrawn')
+        case['source_versions'].append(version);case['description']=text;case['analysis']=None;case['draft']=''
+        case.pop('ai_draft_original',None);case.pop('draft_tip_ids',None);case.pop('public_guidance_prepared',None)
+        if risk(case['title']+' '+text):
+            case['severity']='CRITICAL'
+            self.handoff(db,case,'Edited public source reports a potential immediate safety risk; staff priority required.')
+        case.update(status='HUMAN_REVIEW',handoff=True,
+            review_reason='Original public item was edited; fresh assessment is required before another reply.',
+            ai_assistance_pending=not case.get('automation_paused') and case['severity'] not in {'HIGH','CRITICAL'},
+            revision=case['revision']+1,updated_at=now())
+        from belive.routing import destination
+        case['staff_destination']=destination(self.store,db,case['category'])
+        self.store.put(db,'case',case)
+        self.store.event(db,case['id'],'PUBLIC_SOURCE_EDITED','Same verified author and original source retained; immutable version appended and previous draft invalidated')
+        return {'handled':True,'changed':True,'case':case}
+
     def create(self,db,p):
         title=bounded(p.get('title'),4,120);description=bounded(p.get('description'),10,6000)
         platform=p.get('platform','INTERNAL')
@@ -343,6 +405,24 @@ class Service:
                     and title.startswith('TEST ONLY') and re.search(r'\bBELIVE TEST\b',description,re.I),
                     'Own-account test intake requires the current exact reserved Threads source')
             test_flags={'test_only':True,'public_source_kind':'THREADS_OWN_REPLY_TEST','source_author_type':'CONNECTED_ACCOUNT'}
+        if '_public_test_source' in p:
+            from belive.connectors import _source_datetime
+            selected=p['_public_test_source'];require(isinstance(selected,str),'Invalid public test registration')
+            source=self.store.get(db,'source',selected);registration=source.get('public_test') or {};claim=source.get('public_test_claim') or {}
+            expiry=_source_datetime(registration.get('expires_at'));current=datetime.now(timezone.utc)
+            require(platform=='FACEBOOK','Registered public tests require Facebook')
+            require(not p.get('tenant_id') and source.get('platform')=='FACEBOOK' and source.get('enabled') is True
+                    and source.get('authorised') is True and source.get('public_test_used_at')
+                    and registration.get('comment_id')==source_id and registration.get('text_sha256')==source_hash
+                    and claim.get('comment_id')==source_id and claim.get('text_sha256')==source_hash
+                    and claim.get('resource')==source.get('resource')
+                    and claim.get('registration_hash')==digest(json.dumps(registration,sort_keys=True))
+                    and expiry is not None and current<expiry<=current+timedelta(hours=1)
+                    and title.startswith('[TEST]'),
+                    'Public test intake requires the current exact reserved Facebook comment')
+            test_flags={'sample_data':True,'test_only':True,'public_test_fixture':True,
+                        'public_test_source_id':selected,'public_test_registration':dict(registration),
+                        'public_test_reserved_at':source['public_test_used_at']}
         existing=db.execute('SELECT id FROM sources WHERE platform=? AND source_id=? AND hash=?',(platform,source_id,source_hash)).fetchone()
         if existing:
             for c in self.store.all(db,'case'):
@@ -583,7 +663,7 @@ class Service:
                 require(not matching or matching['id']==selected['id'],'This API resource already has a saved source. Update that source instead.')
             previous=selected or matching
             if previous:
-                config={k:v for k,v in source.items() if k in {'platform','resource','authorised','enabled','lookback_days','account_name','own_reply_test_id','own_reply_test_expires_at'}}
+                config={k:v for k,v in source.items() if k in {'platform','resource','authorised','enabled','lookback_days','account_name','own_reply_test_id','own_reply_test_expires_at','public_test'}}
                 if 'enabled' not in p:config['enabled']=previous['enabled']
                 changed=any(previous.get(k,30 if k=='lookback_days' else None)!=v for k,v in config.items())
                 source={**previous,**config,'id':previous['id']}
@@ -591,6 +671,8 @@ class Service:
                     source.pop('own_reply_test_used_at',None)
                     for field in ('own_reply_test_claim_hash','own_reply_test_claim_resource','own_reply_test_claim_expires_at'):
                         source.pop(field,None)
+                if 'public_test' in config and config['public_test']!=previous.get('public_test'):
+                    source.pop('public_test_used_at',None);source.pop('public_test_claim',None)
                 if changed:source.update(next_scan=now(),status='READY',error='')
             self.store.put(db,'source',source);self.store.event(db,source['id'],'SOURCE_CONFIGURED','Explicit operator-selected API resource');return source
         if name in {'approve_message','reject_message'}:
@@ -599,7 +681,7 @@ class Service:
             self.store.event(db,m['entity'],name.upper(),m['id']);return m
         if name=='feedback':
             c=self.store.get(db,'case',p.get('id'));require(c['status']=='CLOSED','Evaluate learning after verified closure')
-            require(not c.get('test_only'),'Own-account collection tests cannot become approved customer lessons')
+            require(not c.get('test_only'),'Collection test cases cannot become approved customer lessons')
             require(c.get('closure_reason')!='CUSTOMER_INACTIVE','A no-reply closure has no verified outcome; reopen and verify before teaching Hermes')
             verdict=p.get('verdict');require(verdict in {'APPROVED','CORRECTED','REJECTED'},'Invalid feedback')
             text='' if verdict=='REJECTED' else bounded(p.get('text') if verdict=='CORRECTED' else c['draft'],1,2000)

@@ -251,6 +251,11 @@ class FacebookCommentTests(unittest.TestCase):
                 'SELECT body FROM sources WHERE platform=? AND source_id=?', ('FACEBOOK','777'))]
         self.assertEqual(len(rows), 2)
         self.assertEqual({row['text'] for row in rows}, {original['message'],changed['message']})
+        cases,source=self.current();self.assertEqual(len(cases),1)
+        self.assertEqual(cases[0]['description'],changed['message']);self.assertEqual(len(cases[0]['source_versions']),2)
+        self.assertEqual(source['last_new_count'],0);self.assertEqual(source['last_updated_count'],1)
+        self.scan([post()],{'111_222':[changed]});_,source=self.current()
+        self.assertEqual(source['last_new_count'],0);self.assertEqual(source['last_updated_count'],0)
 
     def test_contact_redaction_remains_duplicate_safe(self):
         item = comment(message='TEST: Please contact me on 0123456789 or tenant@example.test about the broken washer.')
@@ -407,6 +412,198 @@ class FacebookCommentTests(unittest.TestCase):
         self.assertEqual(cases, [])
         self.assertEqual(source['status'], 'FAILED')
         self.assertEqual(source['error'], 'CONNECTOR_READ_FAILED')
+
+
+    def edit_case(self, **changes):
+        self.scan([post()],{'111_222':[comment()]})
+        cases,_=self.current();case=cases[0]
+        case.update(category='MAINTENANCE',severity='MEDIUM',status='IN_PROGRESS',owner='Existing fixture staff',handoff=True,
+            analysis={'report_type':'COMPLAINT','relevance':'SUPPORT','severity':'MEDIUM','uncertainty':False,'summary':'Earlier assessment'},
+            public_reply_preview={'text':'Earlier unsent draft','source_version':case['source_versions'][-1],'format_version':4})
+        case.update(changes)
+        with self.service.store.connect()as db:self.service.store.put(db,'case',case)
+        return case
+
+    def test_verified_edit_keeps_case_owner_scope_and_queues_fresh_assessment(self):
+        before=self.edit_case(title='[TEST] Existing source',sample_data=True)
+        changed=comment(message='The shared washing machine is still broken after seven days.')
+        ids,_=self.scan([post()],{'111_222':[changed]});cases,source=self.current();after=cases[0]
+        self.assertEqual(ids,[before['id']]);self.assertEqual(len(cases),1)
+        self.assertEqual(after['owner'],before['owner']);self.assertTrue(after['handoff']);self.assertTrue(after['sample_data'])
+        self.assertIsNone(after['analysis']);self.assertTrue(after['ai_assistance_pending'])
+        self.assertNotEqual(after['public_reply_preview']['source_version'],after['source_versions'][-1])
+        from server import Tasks
+        tasks=Tasks(self.service)
+        with patch.object(tasks,'start',return_value=True)as start:
+            self.assertTrue(tasks.analyse(after));self.assertEqual(start.call_args.args[0],'ai-'+before['id'])
+        self.assertEqual(source['last_new_count'],0)
+
+    def test_edit_reopens_closed_source_and_revokes_earlier_reusable_feedback(self):
+        before=self.edit_case(status='CLOSED',closure_reason='STAFF_VERIFIED',verification='Checked fictional outcome',automation_paused=True)
+        with self.service.store.connect()as db:
+            self.service.store.put(db,'feedback',{'id':'OLD-LESSON','case_id':before['id'],'verdict':'CORRECTED',
+                'public_question':'How should a broken washer be reported?','text':'Record the displayed code and previous checks.'})
+        self.scan([post()],{'111_222':[comment(message='The washer is still broken and needs another staff review.')]})
+        cases,_=self.current();after=cases[0]
+        self.assertEqual(after['id'],before['id']);self.assertEqual(after['status'],'HUMAN_REVIEW')
+        self.assertEqual(after['verification'],'');self.assertNotIn('closure_reason',after)
+        self.assertTrue(after['automation_paused']);self.assertFalse(after['ai_assistance_pending'])
+        with self.service.store.connect()as db:self.assertEqual(self.service.store.all(db,'feedback')[0]['verdict'],'REJECTED')
+
+    def test_new_danger_and_prior_high_priority_bypass_routine_edit_reassessment(self):
+        self.edit_case(severity='HIGH')
+        self.scan([post()],{'111_222':[comment(message='The shared washer remains broken after the earlier report.')]})
+        cases,_=self.current();self.assertEqual(cases[0]['severity'],'HIGH');self.assertFalse(cases[0]['ai_assistance_pending'])
+        self.scan([post()],{'111_222':[comment(message='Smoke is coming from the electrical socket beside the shared washer right now.')]})
+        cases,_=self.current();self.assertEqual(len(cases),1);self.assertEqual(cases[0]['severity'],'CRITICAL')
+        self.assertTrue(cases[0]['handoff']);self.assertFalse(cases[0]['ai_assistance_pending'])
+        with self.service.store.connect()as db:
+            self.assertTrue(self.service.store.all(db,'outbox'));self.assertEqual(self.service.store.all(db,'public_reply_attempt'),[])
+
+    def test_unverified_author_change_is_conflict_without_new_case_or_evidence(self):
+        before=self.edit_case()
+        self.scan([post()],{'111_222':[comment(author='998',message='A changed author must not take over this complaint history.')]})
+        cases,source=self.current();self.assertEqual(len(cases),1);self.assertEqual(cases[0],before)
+        self.assertEqual(source['status'],'PARTIAL');self.assertEqual(source['error'],'PUBLIC_SOURCE_EDIT_REVIEW_REQUIRED')
+        with self.service.store.connect()as db:self.assertEqual(len(self.service.store.all(db,'public_source_conflict')),1)
+
+    def test_historical_duplicate_id_is_not_merged_and_conflict_is_deduplicated(self):
+        before=self.edit_case()
+        self.service.command('intake',{'platform':'FACEBOOK','source_id':'777','title':'Historical duplicate',
+            'description':'Historical second capture with a different source body.'},'historical-duplicate')
+        changed=comment(message='A third changed source body must not create a third customer case.')
+        for _ in range(2):self.scan([post()],{'111_222':[changed]})
+        cases,source=self.current();self.assertEqual(len(cases),2);self.assertEqual(source['last_new_count'],0)
+        with self.service.store.connect()as db:
+            self.assertEqual(len(self.service.store.all(db,'public_source_conflict')),1)
+            self.assertEqual(sum(e['action']=='PUBLIC_SOURCE_EDIT_CONFLICT'for e in self.service.store.audit(db)),2)
+            self.assertEqual(db.execute("SELECT COUNT(*)FROM sources WHERE platform='FACEBOOK'AND source_id='777'").fetchone()[0],2)
+
+    def test_edit_reuses_prior_capture_when_text_reverts_without_adding_duplicate_snapshot(self):
+        original=comment();self.scan([post()],{'111_222':[original]});before,_=self.current()
+        self.scan([post()],{'111_222':[comment(message='A different temporary source version for the same washer complaint.')]})
+        self.scan([post()],{'111_222':[original]});cases,_=self.current()
+        self.assertEqual(len(cases),1);self.assertEqual(cases[0]['id'],before[0]['id'])
+        self.assertEqual(cases[0]['source_versions'][0],cases[0]['source_versions'][-1])
+        with self.service.store.connect()as db:
+            self.assertEqual(db.execute("SELECT COUNT(*)FROM sources WHERE platform='FACEBOOK'AND source_id='777'").fetchone()[0],2)
+
+    def registration(self, **changes):
+        from belive.store import digest,redact
+        text='BELIVE TEST — Fictional demo: repeated late-night corridor noise needs documentation.'
+        value={'comment_id':'777','parent_id':'111_222','author_key':'FACEBOOK:999',
+               'text_sha256':digest(redact(text)),
+               'expires_at':(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat()}
+        value.update(changes)
+        return text,value
+
+    def register(self, **changes):
+        text,value=self.registration(**changes)
+        self.source=self.service.command('source',{'id':self.source['id'],'platform':'FACEBOOK',
+            'resource':'111/feed','authorised':True,'public_test':value},'register-'+value['expires_at']+str(changes))
+        return text
+
+    def test_public_test_registration_is_exact_facebook_only_and_validated(self):
+        _,value=self.registration()
+        payload={'platform':'FACEBOOK','resource':'111/feed','authorised':True,'public_test':value}
+        self.assertEqual(connectors.validate_source(payload)['public_test'],value)
+        for changes in ({'comment_id':'bad'}, {'parent_id':'999_222'}, {'author_key':'FACEBOOK:111'},
+                        {'text_sha256':'bad'}, {'expires_at':now()}, {'extra':'untrusted'}):
+            with self.subTest(changes=changes),self.assertRaises(ValueError):
+                connectors.validate_source({**payload,'public_test':{**value,**changes}})
+        with self.assertRaises(ValueError):
+            connectors.validate_source({**payload,'platform':'THREADS','resource':'111/replies'})
+        self.assertIsNone(connectors.validate_source({**payload,'public_test':None})['public_test'])
+
+    def test_exact_registered_comment_is_sample_before_first_intake_and_reuses_case(self):
+        text=self.register();seen=[];original=self.service.store.put
+        def capture(db,kind,value):
+            if kind=='case':seen.append(copy.deepcopy(value))
+            return original(db,kind,value)
+        with patch.object(self.service.store,'put',side_effect=capture):
+            first,_=self.scan([post()],{'111_222':[comment(message=text)]})
+        second,_=self.scan([post()],{'111_222':[comment(message=text)]})
+        cases,source=self.current()
+        self.assertEqual(len(cases),1);self.assertEqual(first,[cases[0]['id']]);self.assertEqual(second,[])
+        self.assertTrue(seen);self.assertTrue(all(c.get('sample_data')and c.get('test_only')and c.get('public_test_fixture')for c in seen))
+        self.assertTrue(cases[0]['title'].startswith('[TEST]'));self.assertEqual(cases[0]['public_source_kind'],'FACEBOOK_COMMENT')
+        self.assertEqual(cases[0]['description'],text);self.assertTrue(source['public_test_used_at'])
+        self.assertEqual(len(cases[0]['source_versions']),1)
+        with self.service.store.connect()as db:
+            self.assertEqual(self.service.store.all(db,'public_reply_attempt'),[])
+            self.assertEqual(sum(e['action']=='PUBLIC_TEST_RESERVED'for e in self.service.store.audit(db)),1)
+
+    def test_public_test_keywords_and_provider_payload_cannot_activate_sample_scope(self):
+        text,_=self.registration()
+        self.scan([post()],{'111_222':[comment(message='[TEST] '+text,sample_data=True,public_test_fixture=True)]})
+        cases,_=self.current();self.assertEqual(len(cases),1)
+        self.assertEqual(cases[0]['title'],'Public tenant feedback')
+        self.assertFalse(cases[0].get('sample_data'));self.assertFalse(cases[0].get('test_only'))
+
+    def test_natural_wording_with_exact_operator_registration_is_still_internal_sample(self):
+        from belive.store import digest
+        text='Loud noise keeps coming from the shared corridor late at night. What should I record for staff?'
+        self.register(text_sha256=digest(text))
+        self.scan([post()],{'111_222':[comment(message=text)]})
+        cases,_=self.current();self.assertEqual(len(cases),1)
+        self.assertEqual(cases[0]['description'],text)
+        self.assertTrue(cases[0]['sample_data']);self.assertTrue(cases[0]['public_test_fixture'])
+        self.assertTrue(cases[0]['title'].startswith('[TEST]'))
+
+    def test_registered_test_does_not_disable_page_own_comment_exclusion(self):
+        text=self.register()
+        self.scan([post()],{'111_222':[comment(author='111',message=text)]})
+        cases,source=self.current();self.assertEqual(cases,[]);self.assertFalse(source.get('public_test_used_at'))
+
+    def test_registered_item_wrong_author_or_text_is_not_promoted(self):
+        for mode in ('author','text'):
+            with self.subTest(mode=mode):
+                text=self.register()
+                item=comment(message=text)
+                if mode=='author':item['from']={'id':'998'}
+                else:item['message']=text+' changed'
+                self.scan([post()],{'111_222':[item]})
+                cases,source=self.current();self.assertEqual(cases,[]);self.assertFalse(source.get('public_test_used_at'))
+
+    def test_registration_does_not_reclassify_an_already_collected_customer_case(self):
+        text,_=self.registration()
+        self.scan([post()],{'111_222':[comment(message=text)]})
+        before,_=self.current();self.register()
+        self.scan([post()],{'111_222':[comment(message=text)]})
+        after,source=self.current();self.assertEqual(after[0]['id'],before[0]['id'])
+        self.assertFalse(after[0].get('sample_data'));self.assertFalse(source.get('public_test_used_at'))
+
+    def test_same_registration_resave_keeps_consumption_and_clear_resets_only_registration(self):
+        text=self.register();self.scan([post()],{'111_222':[comment(message=text)]})
+        _,before=self.current()
+        saved=self.service.command('source',{'id':self.source['id'],'platform':'FACEBOOK','resource':'111/feed',
+            'authorised':True,'public_test':before['public_test']},'same-registration-resave')
+        self.assertEqual(saved['public_test_used_at'],before['public_test_used_at'])
+        saved=self.service.command('source',{'id':self.source['id'],'platform':'FACEBOOK','resource':'111/feed',
+            'authorised':True,'public_test':None},'clear-registration')
+        self.assertIsNone(saved['public_test']);self.assertNotIn('public_test_used_at',saved)
+        cases,_=self.current();self.assertTrue(cases[0]['sample_data'])
+        self.assertEqual(cases[0]['public_test_registration'],before['public_test'])
+        self.assertEqual(cases[0]['public_test_source_id'],self.source['id'])
+        self.assertEqual(cases[0]['public_test_reserved_at'],before['public_test_used_at'])
+
+    def test_public_test_claim_rechecks_current_registration_and_parent(self):
+        text=self.register()
+        item={'id':'777','text':text,'source_created_at':now(),'provider_verified':True,
+              'source_author_key':'FACEBOOK:999','parent_source_id':'111_222','platform_root_id':'111_222'}
+        for changes in ({'provider_verified':False},{'parent_source_id':'111_333'},
+                        {'platform_root_id':'111_333'},{'source_created_at':'invalid'}):
+            with self.subTest(changes=changes),self.service.lock:
+                self.assertFalse(connectors._claim_public_test(self.service,self.source,{**item,**changes}))
+        self.service.command('source',{'id':self.source['id'],'platform':'FACEBOOK','resource':'111/feed',
+            'authorised':True,'public_test':None},'clear-before-claim')
+        with self.service.lock:self.assertFalse(connectors._claim_public_test(self.service,self.source,item))
+
+    def test_unreserved_public_test_marker_cannot_forge_intake_flags(self):
+        text=self.register()
+        with self.assertRaisesRegex(ValueError,'reserved Facebook'):
+            self.service.command('intake',{'title':'[TEST] Public tenant feedback','description':text,
+                'platform':'FACEBOOK','source_id':'777','_public_test_source':self.source['id']},'forged-reservation')
 
 
 if __name__ == '__main__':

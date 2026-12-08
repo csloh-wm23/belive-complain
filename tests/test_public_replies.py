@@ -122,6 +122,65 @@ class PublicRepliesTests(unittest.TestCase):
             self.service.store.put(db,'case',case)
         return entries
 
+    def registered_fictional_fixture(self):
+        from belive.service import Service
+        from belive.settings import Settings
+        existing = self.service
+        self.service = object.__new__(Service)
+        self.service.store = existing.store; self.service.lock = existing.lock
+        self.service.settings = Settings()
+        self.case = self.seed('FACEBOOK', comment=True)
+        self.change(title='[TEST] Public tenant feedback', sample_data=True,
+                    public_test_fixture=True, test_only=True, public_source_kind='FACEBOOK_COMMENT')
+        with self.service.store.connect() as db:
+            source = {**self.current(), 'id':'APPROVED-SAMPLE-SOURCE', 'status':'CLOSED',
+                      'title':'[TEST] Reviewed shared-appliance sample', 'test_only':False,
+                      'public_test_fixture':False, 'closure_reason':'STAFF_VERIFIED'}
+            self.service.store.put(db, 'case', source)
+        lesson = self.service.command('feedback', {
+            'id':source['id'], 'verdict':'CORRECTED', 'publish_public':True,
+            'public_question':'How should I report a broken shared appliance?',
+            'text':'Record the shared appliance symptom and ask staff to check it. Do not open the appliance.'},
+            'fixture-general-lesson-approval')
+        return lesson
+
+    def test_registered_fictional_fixture_can_match_sample_lesson_but_public_sending_stays_blocked(self):
+        lesson = self.registered_fictional_fixture()
+        with self.service.store.connect() as db:
+            selected = public_learning.select(self.service, db, self.current())
+        self.assertEqual([entry['id'] for entry in selected], [lesson['id']])
+        self.assertTrue(selected[0]['sample_data'])
+        ready = replies.eligibility(self.service, self.current())
+        self.assertFalse(ready['ready'])
+        self.assertIn('Registered fictional collection test', ready['reason'])
+        self.assertIn('draft-only', ready['reason'])
+        with self.assertRaisesRegex(ValueError, 'Registered fictional collection test'):
+            self.send()
+        self.net.assert_not_called()
+        with self.service.store.connect() as db:
+            self.assertEqual(self.service.store.all(db, 'public_reply_attempt'), [])
+
+    def test_sample_lesson_is_excluded_from_a_real_complaint_and_collection_fixture_cannot_teach(self):
+        self.registered_fictional_fixture()
+        ordinary = {**self.current(), 'title':'Ordinary public tenant feedback',
+                    'sample_data':False, 'public_test_fixture':False, 'test_only':False}
+        with self.service.store.connect() as db:
+            self.assertEqual(public_learning.select(self.service, db, ordinary), [])
+        self.change(status='CLOSED', closure_reason='STAFF_VERIFIED')
+        with self.assertRaisesRegex(ValueError, '(?i)collection test'):
+            self.service.command('feedback', {'id':self.case['id'], 'verdict':'CORRECTED',
+                'publish_public':True, 'public_question':'How should a shared appliance be reported?',
+                'text':'Record the symptom and ask staff to check the shared appliance.'}, 'fixture-must-not-teach')
+        self.net.assert_not_called()
+
+    def test_legacy_threads_own_account_test_keeps_its_existing_draft_only_boundary(self):
+        self.change(test_only=True, public_source_kind='THREADS_OWN_REPLY_TEST')
+        ready = replies.eligibility(self.service, self.current())
+        self.assertFalse(ready['ready']); self.assertIn('own-account test', ready['reason'])
+        with self.assertRaisesRegex(ValueError, 'own-account test'):
+            self.send()
+        self.net.assert_not_called()
+
     def test_learning_withdrawal_blocks_send_before_any_platform_request(self):
         entries = self.learned_preview(); entries.clear()
         with self.assertRaisesRegex(ValueError,'approved learning'): self.send()

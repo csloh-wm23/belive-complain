@@ -69,6 +69,27 @@ def validate_source(p):
                     or expiry is None or not current<expiry<=current+timedelta(hours=1)):
                 raise ValueError('Select one numeric Threads test reply ID and a future expiry within one hour')
             source.update(own_reply_test_id=test_id,own_reply_test_expires_at=expiry.isoformat())
+    if 'public_test' in p:
+        if platform!='FACEBOOK':raise ValueError('Registered public test comments are supported only for Facebook')
+        registration=p['public_test']
+        if registration is None:source['public_test']=None
+        else:
+            fields={'comment_id','parent_id','author_key','text_sha256','expires_at'}
+            if not isinstance(registration,dict) or set(registration)!=fields:
+                raise ValueError('Register one exact Facebook test comment, parent, author, text hash and expiry')
+            expiry=_source_datetime(registration.get('expires_at'));current=datetime.now(timezone.utc)
+            if (not isinstance(registration['comment_id'],str) or not re.fullmatch(r'\d+(?:_\d+)*',registration['comment_id'])
+                    or not isinstance(registration['parent_id'],str) or not re.fullmatch(r'\d+_\d+',registration['parent_id'])
+                    or not isinstance(registration['author_key'],str) or not re.fullmatch(r'FACEBOOK:\d+',registration['author_key'])
+                    or not isinstance(registration['text_sha256'],str) or not re.fullmatch(r'[a-f0-9]{64}',registration['text_sha256'])
+                    or expiry is None or not current<expiry<=current+timedelta(hours=1)):
+                raise ValueError('Use exact provider IDs, a SHA256 text hash and an expiry within one hour')
+            parent=registration['parent_id'];page=parent.split('_')[0]
+            if ((resource.endswith('/feed') and resource.split('/')[0]!=page)
+                    or (resource.endswith('/comments') and resource.rsplit('/',1)[0]!=parent)
+                    or registration['author_key']=='FACEBOOK:'+page):
+                raise ValueError('The test comment must belong to this selected Page/post and a separate personal author')
+            source['public_test']={**registration,'expires_at':expiry.isoformat()}
     if platform=='THREADS' and resource.endswith('/threads') and p.get('account_name'):
         if not isinstance(p['account_name'],str) or not re.fullmatch(r'[A-Za-z0-9_.]{1,60}',p['account_name']):
             raise ValueError('Invalid Threads account name')
@@ -577,6 +598,34 @@ def _claim_threads_test(service,source,item):
     return True
 
 
+def _claim_public_test(service,source,item):
+    """Reserve one operator-registered provider item before its first immutable intake."""
+    from belive.store import digest,redact
+    with service.store.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        current=service.store.get(db,'source',source['id']);registration=current.get('public_test') or {}
+        expiry=_source_datetime(registration.get('expires_at'));window=_collection_window(current)
+        text=item.get('text');fingerprint=digest(redact(text.strip())) if isinstance(text,str) else ''
+        if (current.get('platform')!='FACEBOOK' or current.get('resource')!=source['resource']
+                or not current.get('enabled') or current.get('authorised') is not True
+                or registration!=source.get('public_test') or current.get('public_test_used_at')
+                or expiry is None or not window[1]<expiry<=window[1]+timedelta(hours=1)
+                or item.get('id')!=registration.get('comment_id') or item.get('provider_verified') is not True
+                or item.get('parent_source_id')!=registration.get('parent_id')
+                or item.get('platform_root_id')!=registration.get('parent_id')
+                or item.get('source_author_key')!=registration.get('author_key')
+                or not fingerprint or fingerprint!=registration.get('text_sha256')
+                or not _recent(item.get('source_created_at'),window)
+                or db.execute('SELECT 1 FROM sources WHERE platform=? AND source_id=?',('FACEBOOK',item['id'])).fetchone()):
+            return False
+        current['public_test_used_at']=now()
+        current['public_test_claim']={'comment_id':item['id'],'text_sha256':fingerprint,'resource':current['resource'],
+            'registration_hash':digest(json.dumps(registration,sort_keys=True))}
+        service.store.put(db,'source',current)
+        service.store.event(db,source['id'],'PUBLIC_TEST_RESERVED','Exact labelled Facebook test comment reserved before intake; no platform reply sent')
+    return True
+
+
 def scan(service,source_id):
     from belive.service import due
     from belive import public_followups
@@ -617,20 +666,38 @@ def scan(service,source_id):
                     text=item.get('text','')
                     if not isinstance(text,str) or not 10<=len(text.strip())<=6000:continue
                     fingerprint=digest(redact(text.strip()))
-                    if not db.execute('SELECT 1 FROM sources WHERE platform=? AND source_id=? AND hash=?',
-                                      (source['platform'],item['id'],fingerprint)).fetchone():
+                    known=db.execute('SELECT id FROM sources WHERE platform=? AND source_id=? AND hash=?',
+                                      (source['platform'],item['id'],fingerprint)).fetchone()
+                    prior=by_version.get(known['id']) if known else None
+                    if not known or (facebook_feed and prior and prior.get('description')!=redact(text.strip())):
                         unique[(item['id'],fingerprint)]=item
                 pending=sorted(unique.values(),key=lambda item:(item.get('source_created_at',''),item['id']))
                 limit=FACEBOOK_IMPORT_LIMIT if facebook_feed else THREADS_IMPORT_LIMIT
                 rows=pending[:limit]
                 deferred_count=max(0,len(pending)-len(rows))
-        results=[]
+        results=[];edit_conflicts=0;updated_count=0
         for item in rows:
-            title='TEST ONLY — Public tenant feedback' if item.get('test_only') else 'Public tenant feedback'
+            registered_test=bool(source.get('public_test') and item['id']==source['public_test'].get('comment_id'))
+            title='[TEST] Public tenant feedback' if registered_test else 'TEST ONLY — Public tenant feedback' if item.get('test_only') else 'Public tenant feedback'
             p={'title':title,'description':item['text'],'platform':source['platform'],'source_id':item['id']}
             if len(p['description'].strip())<10:continue
             # Content hash distinguishes immutable edits while duplicate polls reuse results.
             with service.lock:
+                if source['platform']=='FACEBOOK' and not item.get('test_only'):
+                    with service.store.connect() as db:
+                        db.execute('BEGIN IMMEDIATE')
+                        edit=service.update_public_source(db,source,item)
+                        if edit.get('handled') and edit.get('case'):
+                            _source_metadata(service,db,edit['case'],item)
+                    if edit.get('handled'):
+                        if edit.get('conflict'):edit_conflicts+=1
+                        elif edit.get('case'):
+                            results.append(edit['case']['id'])
+                            if edit.get('changed'):updated_count+=1
+                        continue
+                if registered_test:
+                    if not _claim_public_test(service,source,item):continue
+                    p['_public_test_source']=source_id
                 if item.get('test_only') and not _claim_threads_test(service,source,item):continue
                 if item.get('test_only'):p['_own_reply_test_source']=source_id
                 try:
@@ -682,17 +749,17 @@ def scan(service,source_id):
                 service.store.event(db,source_id,'PUBLIC_FOLLOWUP_SCAN_FAILED',
                                     'Initial collection is retained. Nested customer replies could not all be checked; the next scan can retry.')
         source.update(last_followup_count=changed_followups,last_followup_seen_count=len(followups))
-        source.update(status='COMPLETED',error='',last_scan=now(),last_count=len(set(results)),
-                      last_seen_count=seen_count,last_new_count=len(set(results)-before_ids),last_deferred_count=deferred_count)
+        source.update(status='PARTIAL' if edit_conflicts else 'COMPLETED',error='PUBLIC_SOURCE_EDIT_REVIEW_REQUIRED' if edit_conflicts else '',last_scan=now(),last_count=len(set(results)),
+                      last_seen_count=seen_count,last_new_count=len(set(results)-before_ids),last_updated_count=updated_count,last_deferred_count=deferred_count)
     except Exception as exc:
         source.update(status='FAILED',error=str(exc) if str(exc) in {'CONNECTOR_NOT_CONFIGURED','FACEBOOK_VERSION_REQUIRED'} else 'CONNECTOR_READ_FAILED',last_scan=now(),last_count=0,
-                      last_seen_count=0,last_new_count=0,last_deferred_count=0,last_followup_count=0,last_followup_seen_count=0)
+                      last_seen_count=0,last_new_count=0,last_updated_count=0,last_deferred_count=0,last_followup_count=0,last_followup_seen_count=0)
         results=[]
     with service.store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
         current=service.store.get(db,'source',source_id)
         if current['platform']==source['platform'] and current['resource']==source['resource']:
-            for field in ('status','error','last_scan','last_count','last_seen_count','last_new_count','last_deferred_count',
+            for field in ('status','error','last_scan','last_count','last_seen_count','last_new_count','last_updated_count','last_deferred_count',
                           'last_followup_count','last_followup_seen_count','followup_cursor'):
                 if field not in source:continue
                 current[field]=source[field]
