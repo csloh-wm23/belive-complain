@@ -1,5 +1,7 @@
 """HTTP access boundaries against a real temporary localhost server."""
 import json
+import socket
+from http.client import HTTPConnection, HTTPResponse
 import os
 import re
 import secrets
@@ -50,6 +52,40 @@ class HttpTests(unittest.TestCase):
         for path in ['/data/belive.db','/.env','/belive/settings.py','/../server.py']:
             self.assertEqual(self.request(path)[0],404)
         self.assertEqual(self.request('/api/portal',headers={'Authorization':'Bearer invalid'})[0],401)
+    def test_foreign_origin_malformed_body_returns_complete_403_without_parsing_or_actions(self):
+        connection=HTTPConnection('127.0.0.1',self.server.server_port,timeout=3)
+        self.addCleanup(connection.close)
+        with patch('server.json.loads',wraps=json.loads) as parse, \
+             patch.object(self.s,'tick') as tick,patch.object(self.s,'command') as command:
+            connection.request('POST','/api/tick',body=b'not a JSON object',headers={
+                'Origin':'https://foreign.example','X-CSRF-Token':self.csrf,
+                'Content-Type':'application/json','Cookie':self.cookie})
+            response=connection.getresponse();body=response.read()
+            self.assertEqual(response.status,403)
+            self.assertEqual(len(body),int(response.getheader('Content-Length')))
+            parse.assert_not_called();tick.assert_not_called();command.assert_not_called()
+        self.assertEqual(json.loads(body),{'error':'Foreign origin rejected'})
+
+    def test_foreign_origin_fragmented_body_is_consumed_before_complete_403(self):
+        raw=b'{"fixture":"'+b'x'*4096+b'"}'
+        sock=socket.create_connection(('127.0.0.1',self.server.server_port),timeout=3)
+        self.addCleanup(sock.close)
+        headers=(f'POST /api/tick HTTP/1.1\r\nHost: 127.0.0.1:{self.server.server_port}\r\n'
+                 f'Origin: https://foreign.example\r\nX-CSRF-Token: {self.csrf}\r\n'
+                 f'Content-Type: application/json\r\nContent-Length: {len(raw)}\r\nConnection: close\r\n\r\n').encode()
+        with patch('server.json.loads',wraps=json.loads) as parse, \
+             patch.object(self.s,'tick') as tick,patch.object(self.s,'command') as command:
+            sock.sendall(headers+raw[:1])
+            sock.settimeout(0.1)
+            with self.assertRaises(socket.timeout):sock.recv(1)
+            sock.settimeout(3)
+            sock.sendall(raw[1:2048]);sock.sendall(raw[2048:])
+            response=HTTPResponse(sock);response.begin();body=response.read();response.close()
+            self.assertEqual(response.status,403)
+            self.assertEqual(len(body),int(response.getheader('Content-Length')))
+            parse.assert_not_called();tick.assert_not_called();command.assert_not_called()
+        self.assertEqual(json.loads(body),{'error':'Foreign origin rejected'})
+
     def test_tenant_website_prioritizes_whatsapp_and_keeps_tracking(self):
         # The public entry page must never grant operator or tenant-record access.
         code,body=self.request('/belive',headers={'Cookie':''})

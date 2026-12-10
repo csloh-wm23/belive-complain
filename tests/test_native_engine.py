@@ -13,6 +13,24 @@ class NativeEngineTests(unittest.TestCase):
     def test_openai_model_does_not_implicitly_bypass_native_hermes(self):
         settings=self.settings();self.assertEqual(settings.agent_engine,'hermes');self.assertFalse(hosted_ai.uses_direct_api(settings))
         settings.decisions_enabled=True;self.assertFalse(decisions.enabled(settings))
+    def test_enabled_decisions_flag_does_not_route_native_assessment_to_direct_adapter(self):
+        settings=self.settings();settings.decisions_enabled=True
+        text='The desk lamp keeps flickering. Which details should I report?'
+        context={'case':{'title':'New fictional lamp report','description':text},
+                 'tenant_verified':False,'verified_records':[],'conversation':[]}
+        result={'report_type':'COMPLAINT','relevance':'SUPPORT','category':'MAINTENANCE',
+                'severity':'LOW','summary':'Controlled native fixture output.','uncertainty':False,'evidence':text}
+        with tempfile.TemporaryDirectory()as tmp, \
+                patch('belive.ai.runtime_python',return_value='fixture-native-executor'), \
+                patch('belive.ai.native_request',return_value={'text':json.dumps(result)})as native, \
+                patch('belive.decisions.triage',side_effect=AssertionError('Native engine must not call direct Decisions'))as direct_decision, \
+                patch('belive.hosted_ai.generate',side_effect=AssertionError('Native engine must not call direct generation'))as direct_generation:
+            assessment=SupportAI(settings,Path(tmp)/'memory').analyse(context,[])
+        self.assertTrue(settings.decisions_enabled);self.assertEqual(settings.agent_engine,'hermes')
+        self.assertEqual(assessment['report_type'],'COMPLAINT');native.assert_called_once()
+        self.assertEqual(native.call_args.kwargs['role'],'Complaint Analysis Agent')
+        direct_decision.assert_not_called();direct_generation.assert_not_called()
+
     def test_structured_generation_uses_native_agent_and_passes_images_without_direct_call(self):
         settings=self.settings();schema={'type':'object','properties':{'ok':{'type':'boolean'}}}
         with patch('belive.hermes_native.native_request',return_value={'text':'{"ok":true}'}) as native,patch('belive.hosted_ai.urlopen',side_effect=AssertionError('Unexpected direct API')):

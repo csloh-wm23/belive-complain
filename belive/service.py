@@ -725,13 +725,16 @@ class Service:
         elif action=='draft':
             require(status not in {'CLOSED','SKIPPED','ANSWERED'},'Reopen the case before editing');c['draft']=bounded(note,1,2500)
             c.pop('draft_tip_ids',None)
+            c['draft_writer']={'kind':'STAFF','content_hash':digest(c['draft'])}
         elif action=='queue_response':
             require(status not in {'CLOSED','SKIPPED','ANSWERED'} and bool(c['draft']),'A reviewed draft is required')
             require(bool(c['tenant_id']),'Verify/link the tenant before queuing a private response')
             require(p.get('confirmed') is True,'Review the exact saved response before queueing')
             self.enqueue(db,c['id'],'TENANT_RESPONSE',c['draft'],c['tenant_id']);note='Saved response queued; approval still required'
         elif action in {'publish_response','send_reply'}:
-            if action=='send_reply':c['draft']=bounded(p.get('reviewed_reply'),1,2500)
+            if action=='send_reply':
+                c['draft']=bounded(p.get('reviewed_reply'),1,2500)
+                c['draft_writer']={'kind':'STAFF','content_hash':digest(c['draft'])}
             require(status not in {'CLOSED','SKIPPED','ANSWERED'} and c['draft'],'An active complaint and saved response are required')
             require(c['tenant_id'] or self.has_complaint_access(db,c),'This case has no private complaint conversation. Ask the customer to use Make a complaint.')
             require(p.get('confirmed') is True,'Review the reply before sending it to the customer')
@@ -989,6 +992,7 @@ class Service:
                         current.update(status='AWAITING_CONTACT',severity='LOW',draft=public_reply,
                                        next_action='Public guidance prepared; no reply posted to the source',
                                        category=result['category'], analysis=result, public_guidance_prepared=True)
+                        current['draft_writer']={'kind':'AI','content_hash':digest(public_reply)}
                         job['agent_trace']=result.get('agent_trace',[])
                         self.store.event(db,case_id,'PUBLIC_GUIDANCE_PREPARED','Draft prepared locally; no external reply sent')
                     else:
@@ -997,9 +1001,31 @@ class Service:
                         usage(self,db,current,current.get('automatic_answer',{}).get('message_id'),writing_tips)
                     used=[topic for topic in decision['topics'] if topic in lessons]
                     if used:self.store.event(db,case_id,'PUBLIC_LESSON_USED',', '.join(used))
+                elif error:
+                    # A handover acknowledgement is not a validated AI draft. Retain the old
+                    # state privately for inspection, but remove it from active generation/send paths.
+                    self.store.version(db,'failed_ai_case_state',{'id':case_id,'version':current['revision'],
+                        **{k:current.get(k) for k in ('analysis','draft','draft_writer','ai_draft_original','draft_tip_ids',
+                                                     'public_reply_preview','public_guidance_prepared')}})
+                    writer=current.get('draft_writer')
+                    if writer is None:
+                        # Older records have no content-bound author: retain only an
+                        # unambiguous latest staff write; a later assessment is conservative.
+                        last_writer=db.execute(
+                            "SELECT action FROM events WHERE entity=? AND action IN ('DRAFT','SEND_REPLY','AI_COMPLETED') ORDER BY id DESC LIMIT 1",
+                            (case_id,)).fetchone()
+                        staff_draft=bool(last_writer and last_writer['action'] in {'DRAFT','SEND_REPLY'})
+                    else:
+                        staff_draft=bool(isinstance(writer,dict) and writer.get('kind')=='STAFF'
+                                         and writer.get('content_hash')==digest(current.get('draft','')))
+                    if not staff_draft:
+                        current['draft']='';current.pop('draft_writer',None)
+                    current['analysis']=None
+                    for field in ('ai_draft_original','draft_tip_ids','public_reply_preview','public_guidance_prepared'):
+                        current.pop(field,None)
+                    self.handoff(db,current,error+': '+FAILURE_MESSAGES[error])
                 elif public_turn:
                     self.handoff(db,current,'No matching public guidance for the customer’s follow-up')
-                elif error:self.handoff(db,current,error+': '+FAILURE_MESSAGES[error])
                 else:
                     result['record_refs']=[{'id':r['id'],'version':r.get('version',1),'source':r['source'],'text':r['text']} for r in context['verified_records'] if r['id'] in result.get('record_ids',[])]
                     if assisted_staff and result['severity']=='LOW':
@@ -1017,6 +1043,7 @@ class Service:
                     else:current['status']='AI_PENDING' if current['tenant_id'] else 'AWAITING_CONTACT'
                     if result.get('response'):
                         current['draft']=result['response']
+                        current['draft_writer']={'kind':'AI','content_hash':digest(current['draft'])}
                         current['draft_tip_ids']=[x['id'] for x in writing_tips]
                         current['ai_draft_original']=result['response']
                     if assisted_staff:

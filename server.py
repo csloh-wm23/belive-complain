@@ -329,7 +329,6 @@ def make_handler(service,tasks=None):
                     return self.json(400,{'error':'Invalid WhatsApp payload'})
             if not self.valid_host():return self.json(403,{'error':'Local host required'})
             origin=self.headers.get('Origin')
-            if origin and origin not in {f'http://127.0.0.1:{self.server.server_port}',f'http://localhost:{self.server.server_port}'}:return self.json(403,{'error':'Foreign origin rejected'})
             path=urlsplit(self.path).path;route=path.removeprefix('/api/')
             website=path=='/api/website/complaints'
             portal=website or path in {'/api/demo/session','/api/portal/intake','/api/portal/update','/api/portal/feedback','/api/website/complaint-recovery','/api/portal/verify-email'}
@@ -337,8 +336,9 @@ def make_handler(service,tasks=None):
                 size=int(self.headers.get('Content-Length','0'))
                 if not 1<=size<=(8000000 if route=='wa_simulate' else 64000):raise ValueError('Request too large')
                 raw=self.rfile.read(size)
-                # Consume the bounded body before rejection, avoiding a Windows
-                # TCP reset that can hide the CSRF response from the browser.
+                # Consume the bounded body before origin/CSRF rejection: closing with
+                # unread bytes can reset Windows TCP and hide the forbidden response.
+                if origin and origin not in {f'http://127.0.0.1:{self.server.server_port}',f'http://localhost:{self.server.server_port}'}:return self.json(403,{'error':'Foreign origin rejected'})
                 if not portal and not hmac.compare_digest(self.headers.get('X-CSRF-Token',''),csrf):return self.json(403,{'error':'Invalid operator token','code':'STALE_CSRF'})
                 p=json.loads(raw);key=self.headers.get('Idempotency-Key','')
                 if not isinstance(p,dict):raise ValueError('JSON object required')
