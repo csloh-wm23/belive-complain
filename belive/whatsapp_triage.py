@@ -2,6 +2,7 @@
 from belive.ai import CATEGORIES
 from belive.store import bounded
 from belive.workflow import complaint_level
+from belive.support_classification import MESSAGE_TYPES
 
 
 def assess(service, context):
@@ -29,8 +30,13 @@ def assess(service, context):
     props.update(whatsapp_progress.properties(context))
     result=ask(service,'Complaint Analysis Agent',
         'Assess the latest customer intent in this conversation, including relevant earlier facts and photo observations. '
-        'Distinguish a complaint about an actual problem from an enquiry, greeting, thanks or unrelated content. '
-        'Choose the support category by meaning. LOW/SIMPLE covers safe information or clarification. '
+        +MESSAGE_TYPES+
+        'Choose one primary category by meaning. For multiple issues prefer immediate safety/security, '
+        'then the explicit main request, then the most concrete unresolved issue needing staff action. '
+        'Acknowledge material secondary issues in the summary. Never use OTHER just because several topics occur. '
+        'Choose severity independently of message type. LOW/SIMPLE can cover safe information or '
+        'bounded checks on the customer-owned phone even when an actual fault makes this a COMPLAINT. '
+        'Repeated failed checks, sustained shared-service outages or actions requiring staff now need MEDIUM or higher. '
         'MEDIUM/MODERATE covers faults needing investigation, physical repairs, account decisions or explicit staff help. '
         'HIGH covers serious sustained loss of essential services, repeated unresolved reports, serious access/security '
         'issues or major impact. CRITICAL means immediate danger. Do not infer tenant blame. '

@@ -291,11 +291,25 @@ def _local_learning_stale(service,db,versions):
     if not versions:return False
     from belive import shared_memory
     from belive.experience_learning import experiences
-    # Native WhatsApp memory projects these same tips; never keep a draft after their approval changes.
-    if shared_memory.enabled(service,db):return True
-    tips=[x for x in service.store.all(db,'reply_learning') if x.get('approved') and x['status']=='APPROVED' and x.get('scope_condo') is None]
-    current=_local_learning_versions(tips,experiences(service,db))
+    from belive.approved_learning import current as approved
+    # Shared revision checks alone cannot see a local withdrawal awaiting sync.
+    candidates=shared_memory.tips(service,db) if shared_memory.enabled(service,db) else service.store.all(db,'reply_learning')
+    tips=[x for x in candidates if x.get('approved') and x['status']=='APPROVED' and x.get('scope_condo') is None
+          and approved(service,db,x['id'],'WRITING_TIP',x['tip'],metadata=x)]
+    lessons=[x for x in experiences(service,db) if approved(service,db,x['id'],'EXPERIENCE',x['answer'],x['question'],x)]
+    current=_local_learning_versions(tips,lessons)
     return any(current.get(key)!=version for key,version in versions.items())
+
+
+def _approved_learning(service,db,question):
+    from belive.reply_learning import matching
+    from belive.experience_learning import experiences
+    from belive.relevance import match_score
+    from belive.approved_learning import current
+    tips=[x for x in matching(service,db,question) if current(service,db,x['id'],'WRITING_TIP',x['tip'],metadata=x)]
+    lessons=[x for x in experiences(service,db) if match_score(question,x['question'])>0
+             and current(service,db,x['id'],'EXPERIENCE',x['answer'],x['question'],x)]
+    return tips,sorted(lessons,key=lambda x:match_score(question,x['question']),reverse=True)[:3]
 
 
 def process_thread(service,tid):
@@ -356,10 +370,9 @@ def _process_thread(service,tid):
             from belive.experience_learning import experiences
             from belive.relevance import match_score
             knowledge=[] if urgent else sop(service,db,thread)
-            tips=[] if urgent or social_only else matching(service,db,question)
-            lessons=[] if urgent or social_only else sorted([x for x in experiences(service,db) if match_score(question,x['question'])>0],key=lambda x:match_score(question,x['question']),reverse=True)[:3]
+            tips,lessons=([],[]) if urgent or social_only else _approved_learning(service,db,question)
             shared_snapshot={x['key']:x['revision'] for x in service.store.all(db,'memory_record')} if sharing and not urgent and not social_only else {}
-            local_learning_versions=_local_learning_versions(tips,lessons) if not sharing and not urgent and not social_only else {}
+            local_learning_versions=_local_learning_versions(tips,lessons) if not urgent and not social_only else {}
             from belive.routing import settings as routing_settings
             team_routes=routing_settings(service.store,db)['departments']
             from belive.customer_directory import facts as customer_facts
@@ -435,12 +448,11 @@ def _process_thread(service,tid):
                 # Terse follow-ups can refer to a relevant earlier approved experience.
                 learning_query=whatsapp_progress.learning_question(question,context)
                 with service.lock,service.store.connect() as db:
-                    tips=matching(service,db,learning_query)
-                    lessons=sorted([x for x in experiences(service,db) if match_score(learning_query,x['question'])>0],key=lambda x:match_score(learning_query,x['question']),reverse=True)[:3]
+                    tips,lessons=_approved_learning(service,db,learning_query)
                     learning_snapshot={x['key']:x['revision'] for x in service.store.all(db,'memory_record')} if sharing else {}
                 context['reviewed_writing_tips']=[{'id':x['id'],'tip':x['tip']} for x in tips]
                 context['approved_experiences']=[{k:x[k] for k in ('id','question','answer','sample_data')} for x in lessons]
-                local_learning_versions=_local_learning_versions(tips,lessons) if not sharing else {}
+                local_learning_versions=_local_learning_versions(tips,lessons)
                 used_shared|={('tip:'+x['id'].removeprefix('SHARED-')) for x in tips}|{('experience:'+x['id'].removeprefix('SHARED-')) for x in lessons}
                 shared_revisions={k:shared_snapshot[k] for k in used_shared if k in shared_snapshot}
                 learning_keys={('tip:'+x['id'].removeprefix('SHARED-')) for x in tips}|{('experience:'+x['id'].removeprefix('SHARED-')) for x in lessons}
