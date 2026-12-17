@@ -55,5 +55,23 @@ class SharedApprovalTests(unittest.TestCase):
         self.assertEqual(wa.deliver(self.s,out['id'])['status'],'SIMULATED')
         self.net.assert_not_called()
 
+    def test_restored_experience_uses_new_approval_and_keeps_old_id_revoked(self):
+        lesson=self.experience();self.share()
+        self.command('feedback',id=lesson['case_id'],verdict='REJECTED')
+        shared_memory.sync(self.s)  # paused: also exercise the local guard before sync
+        _,withdrawn=self.queue()
+        self.assertEqual(withdrawn['learning_provided']['experience_ids'],[])
+        restored=self.correct(lesson['case_id'],lesson['text'])
+        self.paused.stop()
+        shared_memory.sync(self.s)
+        _,out=self.queue()
+        supplied=self.reply.call_args.args[1]['approved_experiences']
+        self.assertEqual([x['id'] for x in supplied],['SHARED-'+restored['id']])
+        self.assertEqual(supplied[0]['answer'],lesson['text'])
+        self.assertEqual(out['learning_provided']['experience_ids'],['SHARED-'+restored['id']])
+        self.assertNotIn('experience:SHARED-'+lesson['id'],out['local_learning_versions'])
+        # Merely supplying a lesson must never manufacture a usage citation.
+        self.assertEqual(out['experience_ids'],[])
+
 
 if __name__=='__main__':unittest.main()
