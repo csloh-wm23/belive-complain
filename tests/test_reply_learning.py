@@ -100,9 +100,17 @@ class ReplyLearningTests(unittest.TestCase):
         self.assertEqual(self.rows()[0]['cause'],'SERVICE_ACTION')
         self.assertEqual(self.case()['status'],'HUMAN_REVIEW')
 
+    def demo_followup(self, description):
+        receipt=self.s.website_submit(dict(title='Another general question',description=description),secrets.token_hex(16))
+        # Mark this isolated fixture directly. Customer-entered titles cannot opt into demo learning.
+        with self.s.store.connect() as db:
+            case=self.s.store.get(db,'case',receipt['id'])
+            self.s.store.put(db,'case',{**case,'sample_data':True})
+        return receipt
+
     def test_approved_tip_reaches_new_reply_and_later_feedback_is_counted(self):
         item=self.approve()
-        receipt=self.s.website_submit(dict(title='[TEST] Another general question',description='Hello, can you understand my message? I need some help.'),secrets.token_hex(16))
+        receipt=self.demo_followup('Hello, can you understand my message? I need some help.')
         self.s.analyse(receipt['id'])
         self.assertEqual(self.ai.tips[0]['id'],item['id'])
         self.assertEqual(next(x for x in self.s.snapshot()['reply_learning'] if x['id']==item['id'])['provided_count'],1)

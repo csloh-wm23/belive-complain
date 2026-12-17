@@ -190,6 +190,30 @@ class PublicFollowupJobTests(unittest.TestCase):
         self.assertTrue(self.saved()['automation_paused']);self.assertTrue(self.current_preview())
         tasks.analyse(self.saved());self.assertEqual(len(self.ai.calls),1);self.assertEqual(len(self.ai.public_calls),1)
 
+    def test_manual_safety_check_with_no_initial_assessment_finishes_without_a_draft(self):
+        case=self.saved()
+        case.update(automation_paused=True,analysis=None,severity='CRITICAL',handoff=True,status='HUMAN_REVIEW')
+        case.pop('public_reply_preview')
+        self.save(case)
+        self.followup('Staff are needed at the building now.')
+        result=self.tasks().assess_followup_and_preview(case['id'],manual=True)
+        self.assertTrue(result['staff_only'])
+        self.assertEqual(self.saved()['public_followup_assessment']['status'],'STAFF_REQUIRED')
+        self.assertTrue(self.saved()['handoff'])
+        self.assertEqual(self.ai.calls,[])
+        self.assertEqual(self.ai.public_calls,[])
+        self.assertEqual(self.rows('public_draft_job'),[])
+
+    def test_duplicate_manual_check_does_not_rewrite_a_completed_draft(self):
+        self.followup()
+        tasks=self.tasks()
+        tasks.assess_followup_and_preview(self.case['id'],manual=True)
+        current=self.saved()
+        self.assertIsNone(tasks.assess_followup_and_preview(self.case['id'],manual=True))
+        self.assertEqual(self.saved(),current)
+        self.assertEqual(len(self.ai.calls),1)
+        self.assertEqual(len(self.ai.public_calls),1)
+
     def test_staff_closure_of_pending_case_blocks_refresher_and_manual_assessment(self):
         self.followup();case=self.saved()
         case.update(status='CLOSED',closure_reason='STAFF_CHECKED_OUTCOME',verification='Fictional checked closure',revision=case['revision']+1)

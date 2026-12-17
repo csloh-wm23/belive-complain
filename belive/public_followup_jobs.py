@@ -84,7 +84,7 @@ def run(service, case_id, manual=False):
         if not replies:
             return None
         context = _context(service, db, case, replies)
-        examples = service.styles(db)
+        examples = service.styles(db, target=case)
         job = {'id': 'PFA-' + secrets.token_hex(12), 'case_id': case_id,
                'status': 'RUNNING', 'at': now(), 'kind': 'PUBLIC_FOLLOWUP_ASSESSMENT'}
         state = {'job_id': job['id'], 'status': 'RUNNING', 'at': now(),
@@ -120,7 +120,7 @@ def run(service, case_id, manual=False):
             db.execute('BEGIN IMMEDIATE')
             current = service.store.get(db, 'case', case_id)
             current_fingerprint, _ = _inputs(service, db, current)
-            if current['revision'] != revision or current_fingerprint != fingerprint or service.styles(db) != examples:
+            if current['revision'] != revision or current_fingerprint != fingerprint or service.styles(db, target=current) != examples:
                 job.update(status='STALE', error='The case or approved guidance changed; the latest customer reply will be checked again.')
                 if (current.get('public_followup_assessment') or {}).get('job_id') == job['id']:
                     current['public_followup_assessment'] = {**state, 'status': 'STALE', 'error': job['error']}

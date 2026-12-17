@@ -31,7 +31,7 @@ def main():
               'approved_snapshot': seed_approved(service, source), 'rounds': []}
     question = 'Our shared laundry room Wi-Fi keeps dropping in the evening. What details should I record, and can you give me a simple example of how to report it?'
     with service.store.connect() as db:
-        _, lessons = wa._approved_learning(service, db, question)
+        _, lessons = wa._approved_learning(service, db, question, simulated=True)
         lesson = next(x for x in lessons if 'shared room' in x['question'])
         source_feedback = service.store.get(db, 'feedback', lesson['id'])
     result['original_lesson_id'] = lesson['id']

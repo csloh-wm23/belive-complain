@@ -281,33 +281,34 @@ def sop(service,db,thread):
 
 def _local_learning_versions(tips,lessons):
     from belive.memory_hub import fingerprint
-    tip_fields=('id','question','tip','category','scope_condo','revision','approved','status')
+    tip_fields=('id','question','tip','category','scope_condo','revision','approved','status','sample_data')
     lesson_fields=('id','question','answer','category','sample_data')
     return ({'tip:'+x['id']:fingerprint({k:x.get(k) for k in tip_fields}) for x in tips}
             | {'experience:'+x['id']:fingerprint({k:x.get(k) for k in lesson_fields}) for x in lessons})
 
 
-def _local_learning_stale(service,db,versions):
+def _local_learning_stale(service,db,versions,*,simulated):
     if not versions:return False
     from belive import shared_memory
     from belive.experience_learning import experiences
     from belive.approved_learning import current as approved
     # Shared revision checks alone cannot see a local withdrawal awaiting sync.
     candidates=shared_memory.tips(service,db) if shared_memory.enabled(service,db) else service.store.all(db,'reply_learning')
-    tips=[x for x in candidates if x.get('approved') and x['status']=='APPROVED' and x.get('scope_condo') is None
+    tips=[x for x in candidates if (simulated or not x.get('sample_data')) and x.get('approved') and x['status']=='APPROVED' and x.get('scope_condo') is None
           and approved(service,db,x['id'],'WRITING_TIP',x['tip'],metadata=x)]
-    lessons=[x for x in experiences(service,db) if approved(service,db,x['id'],'EXPERIENCE',x['answer'],x['question'],x)]
+    lessons=[x for x in experiences(service,db) if (simulated or not x.get('sample_data'))
+             and approved(service,db,x['id'],'EXPERIENCE',x['answer'],x['question'],x)]
     current=_local_learning_versions(tips,lessons)
     return any(current.get(key)!=version for key,version in versions.items())
 
 
-def _approved_learning(service,db,question):
+def _approved_learning(service,db,question,*,simulated):
     from belive.reply_learning import matching
     from belive.experience_learning import experiences
     from belive.relevance import match_score
     from belive.approved_learning import current
-    tips=[x for x in matching(service,db,question) if current(service,db,x['id'],'WRITING_TIP',x['tip'],metadata=x)]
-    lessons=[x for x in experiences(service,db) if match_score(question,x['question'])>0
+    tips=[x for x in matching(service,db,question,allow_sample=simulated) if current(service,db,x['id'],'WRITING_TIP',x['tip'],metadata=x)]
+    lessons=[x for x in experiences(service,db) if (simulated or not x.get('sample_data')) and match_score(question,x['question'])>0
              and current(service,db,x['id'],'EXPERIENCE',x['answer'],x['question'],x)]
     return tips,sorted(lessons,key=lambda x:match_score(question,x['question']),reverse=True)[:3]
 
@@ -366,11 +367,8 @@ def _process_thread(service,tid):
         # The deterministic emergency acknowledgement must not wait for unrelated memory/network work.
         memory_ready=urgent or social_only or not sharing or shared_memory.sync(service).get('status')=='ONLINE'
         with service.lock,service.store.connect() as db:
-            from belive.reply_learning import matching
-            from belive.experience_learning import experiences
-            from belive.relevance import match_score
             knowledge=[] if urgent else sop(service,db,thread)
-            tips,lessons=([],[]) if urgent or social_only else _approved_learning(service,db,question)
+            tips,lessons=([],[]) if urgent or social_only else _approved_learning(service,db,question,simulated=thread['simulated'])
             shared_snapshot={x['key']:x['revision'] for x in service.store.all(db,'memory_record')} if sharing and not urgent and not social_only else {}
             local_learning_versions=_local_learning_versions(tips,lessons) if not urgent and not social_only else {}
             from belive.routing import settings as routing_settings
@@ -448,7 +446,7 @@ def _process_thread(service,tid):
                 # Terse follow-ups can refer to a relevant earlier approved experience.
                 learning_query=whatsapp_progress.learning_question(question,context)
                 with service.lock,service.store.connect() as db:
-                    tips,lessons=_approved_learning(service,db,learning_query)
+                    tips,lessons=_approved_learning(service,db,learning_query,simulated=thread['simulated'])
                     learning_snapshot={x['key']:x['revision'] for x in service.store.all(db,'memory_record')} if sharing else {}
                 context['reviewed_writing_tips']=[{'id':x['id'],'tip':x['tip']} for x in tips]
                 context['approved_experiences']=[{k:x[k] for k in ('id','question','answer','sample_data')} for x in lessons]
@@ -537,7 +535,7 @@ def _process_thread(service,tid):
             record_changed=customer_record is not None and customer_facts(service,db,current)!=customer_record
             live_requests={r['id']:r for r in service.store.all(db,'wa_staff')}
             staff_context_changed=any(r['id'] not in live_requests or live_requests[r['id']].get('revision',0)!=r.get('revision',0) for r in requests)
-            if staff_context_changed or record_changed or current['revision']!=revision or service.store.get(db,'case',current['case_id'])['revision']!=case_revision or (not urgent and not social_only and sop(service,db,current)!=knowledge) or any(live_shared.get(k)!=v for k,v in shared_revisions.items()) or (not urgent and _local_learning_stale(service,db,local_learning_versions)):
+            if staff_context_changed or record_changed or current['revision']!=revision or service.store.get(db,'case',current['case_id'])['revision']!=case_revision or (not urgent and not social_only and sop(service,db,current)!=knowledge) or any(live_shared.get(k)!=v for k,v in shared_revisions.items()) or (not urgent and _local_learning_stale(service,db,local_learning_versions,simulated=current['simulated'])):
                 saved_turn['status']='SUPERSEDED';service.store.put(db,'wa_turn',saved_turn)
                 if not any(x['thread_id']==tid and x['status']=='PENDING' and x.get('request_id')==turn.get('request_id') for x in service.store.all(db,'wa_turn')):
                     retry={**turn,'id':'WAT-'+secrets.token_hex(12),'status':'PENDING','at':now()};service.store.put(db,'wa_turn',retry)
@@ -643,7 +641,13 @@ def deliver(service,out_id):
         stale=not urgent_ack and any(k not in current_knowledge or not eligible(service,db,current_knowledge[k]) or current_knowledge[k]['version']!=v for k,v in out.get('knowledge_versions',{}).items())
         shared_now={x['key']:x['revision'] for x in service.store.all(db,'memory_record')}
         stale=stale or (not urgent_ack and any(shared_now.get(k)!=v for k,v in out.get('shared_revisions',{}).items()))
-        stale=stale or (not urgent_ack and _local_learning_stale(service,db,out.get('local_learning_versions',{})))
+        if not urgent_ack:
+            versions=out.get('local_learning_versions',{})
+            supplied=out.get('learning_provided',{})
+            # Older queued replies had only a shared revision, not a local approval fingerprint.
+            unverified=any(kind+':'+key not in versions for kind in ('tip','experience')
+                           for key in supplied.get(kind+'_ids',[]))
+            stale=stale or unverified or _local_learning_stale(service,db,versions,simulated=thread['simulated'])
         if not urgent_ack and out.get('customer_record_facts'):
             from belive.customer_directory import facts
             stale=stale or facts(service,db,thread)!=out['customer_record_facts']

@@ -118,8 +118,7 @@ class SemanticFeedbackTests(reply_tests.ReplyLearningTests):
 
     def test_positive_reaction_after_tip_use_is_counted_without_a_failure_signal(self):
         self.approve()
-        receipt=self.s.website_submit(dict(title='[TEST] Another general question',
-            description='Can you read my message? I need help with this page.'),secrets.token_hex(16))
+        receipt=self.demo_followup('Can you read my message? I need help with this page.')
         self.s.analyse(receipt['id'])
         self.ai.reaction='POSITIVE'
         self.s.portal_update(receipt['complaint_code'],dict(id=receipt['id'],

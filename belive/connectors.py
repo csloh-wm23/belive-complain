@@ -198,7 +198,11 @@ def _recent(value,window):
 
 
 def _threads_reply(item,source,window,parent_id=None):
-    if not isinstance(item,dict) or not item.get('text') or not _recent(item.get('timestamp'),window):return None
+    if not isinstance(item,dict) or not isinstance(item.get('text'),str) or not item['text'].strip() or not _recent(item.get('timestamp'),window):return None
+    # Replies to a comment belong to the verified continuation reader, never a new complaint.
+    if (item.get('is_private') is True or item.get('hide_status') in {'HIDDEN','COVERED','BLOCKED','RESTRICTED'}
+            or any(item.get(key) is not None and _edge_id(item[key])!=parent_id for key in ('root_post','replied_to'))):
+        return None
     own=item.get('is_reply_owned_by_me') is True
     if item.get('id')==source.get('own_reply_test_id') and not own:return None
     if own:
@@ -214,7 +218,8 @@ def _threads_reply(item,source,window,parent_id=None):
 
 
 def _facebook_item(item,parent_id,parent_url,page_id):
-    if not isinstance(item,dict):return None
+    if not isinstance(item,dict) or item.get('is_private') is True:return None
+    if item.get('parent') is not None and _edge_id(item['parent'])!=parent_id:return None
     source_id=item.get('id')
     if not isinstance(source_id,str) or not re.fullmatch(r'\d+(?:_\d+)*',source_id):
         raise ValueError('Invalid Facebook comment identifier')
@@ -236,7 +241,7 @@ def _facebook_item(item,parent_id,parent_url,page_id):
 
 def _facebook_comments(base,parent_id,parent_url,page_id,token,window):
     response=request_json(base+parent_id+'/comments?'+urlencode({
-        'fields':'id,message,from,parent,created_time,permalink_url','limit':FACEBOOK_COMMENT_LIMIT,
+        'fields':'id,message,from,parent,created_time,permalink_url,is_private','limit':FACEBOOK_COMMENT_LIMIT,
         'filter':'toplevel','order':'reverse_chronological'}),token)
     rows=[]
     for item in _facebook_data(response)[:FACEBOOK_COMMENT_LIMIT]:
@@ -626,11 +631,17 @@ def _claim_public_test(service,source,item):
     return True
 
 
+def _same_collection_scope(current, selected):
+    return (current.get('authorised') is True and current.get('enabled') is True
+            and all(current.get(k)==selected.get(k) for k in ('platform','resource','lookback_days')))
+
+
 def scan(service,source_id):
     from belive.service import due
     from belive import public_followups
     with service.store.connect() as db:source=service.store.get(db,'source',source_id)
     if not source['enabled']:raise ValueError('Resume checks for the selected source before scanning')
+    if source.get('authorised') is not True:raise ValueError('Confirm source authorisation before scanning')
     rows=[]
     try:
         with credential_scope(service.store.path):rows=read_source(source)
@@ -639,6 +650,8 @@ def scan(service,source_id):
         facebook_feed=source['platform']=='FACEBOOK' and source['resource'].endswith('/feed')
         deferred_count=0
         with service.lock,service.store.connect() as db:
+            # A slow read may finish after an operator paused or reconfigured the source.
+            if not _same_collection_scope(service.store.get(db,'source',source_id),source):return []
             cases=service.store.all(db,'case');before_ids={c['id'] for c in cases}
             if source['platform'] in {'FACEBOOK','THREADS'}:
                 own_ids={c.get('public_reply',{}).get('receipt_id') for c in cases
@@ -680,9 +693,12 @@ def scan(service,source_id):
             registered_test=bool(source.get('public_test') and item['id']==source['public_test'].get('comment_id'))
             title='[TEST] Public tenant feedback' if registered_test else 'TEST ONLY — Public tenant feedback' if item.get('test_only') else 'Public tenant feedback'
             p={'title':title,'description':item['text'],'platform':source['platform'],'source_id':item['id']}
-            if len(p['description'].strip())<10:continue
+            if not isinstance(p['description'],str) or not 10<=len(p['description'].strip())<=6000:continue
             # Content hash distinguishes immutable edits while duplicate polls reuse results.
             with service.lock:
+                with service.store.connect() as db:
+                    if not _same_collection_scope(service.store.get(db,'source',source_id),source):
+                        return list(dict.fromkeys(results))
                 if source['platform']=='FACEBOOK' and not item.get('test_only'):
                     with service.store.connect() as db:
                         db.execute('BEGIN IMMEDIATE')
@@ -717,6 +733,7 @@ def scan(service,source_id):
         with service.lock,service.store.connect() as db:
             anchors=public_followups.anchors(service,db,source)
             current_source=service.store.get(db,'source',source_id)
+        if not _same_collection_scope(current_source,source):return list(dict.fromkeys(results))
         anchors.sort(key=lambda anchor:anchor['case_id'])
         cursor=current_source.get('followup_cursor',0)
         if type(cursor) is not int or cursor<0:cursor=0
@@ -731,6 +748,8 @@ def scan(service,source_id):
             for item in followups:
                 with service.lock,service.store.connect() as db:
                     db.execute('BEGIN IMMEDIATE')
+                    if not _same_collection_scope(service.store.get(db,'source',source_id),source):
+                        return list(dict.fromkeys(results))
                     linked=public_followups.record(service,db,source,item)
                 if linked['changed']:
                     changed_followups+=1
@@ -758,7 +777,7 @@ def scan(service,source_id):
     with service.store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
         current=service.store.get(db,'source',source_id)
-        if current['platform']==source['platform'] and current['resource']==source['resource']:
+        if _same_collection_scope(current,source):
             for field in ('status','error','last_scan','last_count','last_seen_count','last_new_count','last_updated_count','last_deferred_count',
                           'last_followup_count','last_followup_seen_count','followup_cursor'):
                 if field not in source:continue

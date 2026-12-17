@@ -53,7 +53,7 @@ def knowledge(service,db):return records(service,db,'sop') if enabled(service,db
 def documents(service,db):return records(service,db,'document') if enabled(service,db) else service.store.all(db,'sop_document')
 
 
-def experiences(service,db):
+def experiences(service,db,*,for_reuse=False):
     from belive.relevance import sample_case
     feedback=service.store.all(db,'feedback')
     by_id={item['id']:item for item in feedback};latest={}
@@ -70,13 +70,19 @@ def experiences(service,db):
             and case.get('status')=='CLOSED' and case.get('closure_reason')!='CUSTOMER_INACTIVE'
             and case.get('category')==item.get('category')
             and sample_case(case)==bool(item.get('sample_data')))
+        # A cached record can still be shown as history when its local source
+        # changed. Only remote-only or still-approved local records may be reused.
+        if for_reuse and local and not current:continue
         result.append({**item,'id':'SHARED-'+item['id'],'case_id':case['id'] if current else None,
             'provenance':'Shared approved experience'+(' · SAMPLE / TEST' if item.get('sample_data') else '')})
     return result
 
 
 def tips(service,db):
-    return [{**x,'id':'SHARED-'+x['id'],'case_id':None,'status':'APPROVED','approved':True,'revision':1} for x in records(service,db,'tip') if x.get('enabled')]
+    from belive.approved_learning import current
+    return [{**x,'id':'SHARED-'+x['id'],'case_id':None,'status':'APPROVED','approved':True,'revision':1}
+            for x in records(service,db,'tip') if x.get('enabled') and x.get('scope_condo') is None
+            and current(service,db,'SHARED-'+x['id'],'WRITING_TIP',x['tip'],metadata=x)]
 
 
 def validate_url(value):

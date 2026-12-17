@@ -69,13 +69,14 @@ def discover_whatsapp(service,db,case,inspect_reaction=False):
         seen[message['id']]=message
 
 
-def matching(service,db,question,condo_id=None):
+def matching(service,db,question,condo_id=None,*,allow_sample=True):
     from belive import automation
     from belive import shared_memory
     results=[]
     common=shared_memory.enabled(service,db)
     items=shared_memory.tips(service,db) if common else service.store.all(db,'reply_learning')
     for item in items:
+        if item.get('sample_data') and not allow_sample:continue
         if not item.get('approved') or item['status']!='APPROVED' or (not common and item.get('scope_condo')!=condo_id):continue
         score=relevance.match_score(question,item['question'])
         general=not relevance.domains(item['question']) and item['category']=='OTHER' and not relevance.domains(question) and not automation.exception_reason(item['question']) and relevance.location_scope(item['question'])=='NONE'

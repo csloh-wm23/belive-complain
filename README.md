@@ -6,13 +6,13 @@ Production AI executes through official native Hermes **`run_agent.AIAgent`**. *
 
 ## Start here
 
-1. Run **Install Hermes Agent.bat** once on a fresh computer.
-2. Run **Run BeLive Prototype.bat** and open [the local staff dashboard](http://127.0.0.1:8877/). Keep the server running.
+1. Extract the source into a writable folder. With Python 3 installed, double-click **Run BeLive Public Demo.bat** to open the dashboard without starting WhatsApp or changing Meta settings. The local server also runs with `python -B server.py --no-browser`.
+2. Keep the server window open. Go to [the local staff dashboard](http://127.0.0.1:8877/). For the combined WhatsApp setup, use **Run BeLive Prototype.bat** instead after completing the company connection setup. Use only one launcher at a time.
 3. Create an administrator for this database on first launch. There is no shared default username or password. Later installations need their own account and authorised model connection.
-4. Open **System setup → AI & knowledge → Connection settings**, save the permitted model settings, then select **Test AI connection**. A configured indicator is not a passed connection test.
+4. Before saving credentials on a new computer, run `python scripts/knowledge_backup.py runtime` in the extracted folder. For AI replies install Git, run **Install Hermes Agent.bat** once with internet access and restart the website. Under **System setup → AI & knowledge → Connection settings**, save the authorised settings and select **Test AI connection**. The dashboard can open without AI credentials.
 5. Obtain the reviewed-knowledge archive and matching recovery key privately. Place the archive at `knowledge/team-memory.enc.json` before using **Self-learning → Team knowledge backup → Restore on another computer** to import the key. The source repository supplies neither file, credentials nor customer data.
 
-Native Hermes and encrypted local storage need the dependencies checked or installed by the launchers. An already configured installation can also run `python server.py`. See [AI setup](docs/AI_KEY_SETUP.md), [private connection settings](docs/CREDENTIAL_SETTINGS.md) and [private knowledge transfer](docs/SHARED_MEMORY.md).
+The public launcher uses your selected database and any enabled collection schedules. Public replies remain drafts until an operator explicitly sends them. See [AI setup](docs/AI_KEY_SETUP.md), [private connection settings](docs/CREDENTIAL_SETTINGS.md) and [private knowledge transfer](docs/SHARED_MEMORY.md).
 
 Use the [plain-language operating guide](docs/FYP_DEMO_GUIDE.md), [public-monitoring guide](docs/LOH_PUBLIC_COMPLAINT_DEMO.md) and [rehearsal checklist](docs/FRIDAY_DEMO_CHECKLIST.md). Public documentation uses presenter roles and generic examples; detailed private evidence and account information must stay outside Git.
 

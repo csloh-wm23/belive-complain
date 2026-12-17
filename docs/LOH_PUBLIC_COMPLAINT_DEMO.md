@@ -4,7 +4,7 @@ Use this seven-minute script for public monitoring, assessment, initial staff ro
 
 ## Before presenting
 
-1. Start **Run BeLive Prototype.bat** and open [BeLive](http://127.0.0.1:8877/).
+1. Double-click **Run BeLive Public Demo.bat**. Keep its window open and use [the dashboard](http://127.0.0.1:8877/). This starts the website without configuring WhatsApp.
 2. Sign in with this database's account. There is no shared default password.
 3. Have a permitted real review, the prepared Facebook follow-up case, a completed labelled main-site learning source and its later matching case ready.
 4. Keep the generated public replies unsent during this walkthrough.
@@ -24,7 +24,9 @@ Cases, credentials and private learning evidence are not installed by a source-c
 | 5:15-6:30 | Open the new Facebook learning case and **Open original Facebook comment**. Return to **Public reply**, expand **See the lesson used in this reply**, then select **Open the source case**. | "This comment came from Facebook through the collector. Hermes assessed it and prepared a reply using the approved lesson. The exact quote and source-case link show the connection. Two items were provided, but only one lesson was confirmed used." |
 | 6:30-7:00 | Return to the public case and its collected follow-up. | "My part connects public complaints to explained decisions, staff visibility and reply drafts. It can also reuse approved guidance when a later complaint matches." |
 
-Use the selected case's actual saved level. An earlier saved Google assessment is not the newer isolated Google experiment. The verified Facebook run is the current example for showing automatic reassessment and two native roles.
+The saved Google example shows **Maintenance / HIGH**. A separate isolated Google run recorded MODERATE. Read the level and reason on the case you opened. Use the Facebook cleaning case to show the automatically collected follow-up and the noise case to show lesson use.
+
+If a new reply arrives after staff take over, open **Public reply**. When **Check latest reply** appears, select it once and wait for the updated assessment. Staff keep the case. Nothing is published. If the latest reply was already checked, show the saved evidence under **Customer follow-ups**. Do not manufacture a second reply for the demo.
 
 ## Where to click on the public case
 

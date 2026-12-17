@@ -76,4 +76,12 @@ def unnecessary_location(reply,question):
 
 
 def sample_case(case):
-    return bool(case.get('sample_data') or case.get('demo_only') or re.match(r'^\[(?:TEST|SAMPLE|DEMO)\]',case.get('title',''),re.I))
+    return bool(case.get('sample_data') or case.get('demo_only') or case.get('test_only') or re.match(r'^\[(?:TEST|SAMPLE|DEMO)\]',case.get('title',''),re.I))
+
+
+def sample_target(case):
+    # A title can mark a lesson as potentially fictional, but customer-entered
+    # words must never grant access to sample guidance.
+    if case.get('entrypoint') in {'TENANT_WEBSITE','TENANT_PORTAL'}:
+        return bool(case.get('sample_data') or case.get('demo_only'))
+    return sample_case(case)

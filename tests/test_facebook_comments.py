@@ -180,6 +180,38 @@ class FacebookCommentTests(unittest.TestCase):
         self.assertEqual(post_request.path, '/v27.0/111/posts')
         self.assertIn('since', parse_qs(post_request.query))
 
+    def test_private_and_nested_comments_cannot_start_standalone_cases(self):
+        self.scan([post()], {'111_222':[
+            comment('601',is_private=True),
+            comment('602',parent={'id':'601'}),
+            comment('603',parent={'id':'111_222'},is_private=False),
+        ]})
+        cases,_ = self.current()
+        self.assertEqual([c['source_id'] for c in cases],['603'])
+
+    def test_config_change_during_read_discards_old_batch_and_preserves_new_schedule(self):
+        def pause_during_read(source):
+            self.service.command('source',dict(platform='FACEBOOK',resource='111/feed',
+                authorised=True,enabled=False,lookback_days=1),'fixture-pause-during-read')
+            return [{'id':'701','text':'The shared washing machine is not working.'}]
+        with patch.object(connectors,'read_source',side_effect=pause_during_read), \
+                patch.object(connectors,'read_followups') as followups:
+            self.assertEqual(connectors.scan(self.service,self.source['id']),[])
+            followups.assert_not_called()
+        cases,current = self.current()
+        self.assertEqual(cases,[])
+        self.assertFalse(current['enabled'])
+        self.assertIsNone(current['last_scan'])
+        self.assertEqual(current['lookback_days'],1)
+
+    def test_unapproved_saved_source_cannot_read(self):
+        with self.service.store.connect() as db:
+            self.service.store.put(db,'source',dict(self.source,authorised=False))
+        with patch.object(connectors,'read_source') as read:
+            with self.assertRaisesRegex(ValueError,'authorisation'):
+                connectors.scan(self.service,self.source['id'])
+            read.assert_not_called()
+
     def test_page_authored_comments_never_become_customer_cases(self):
         self.scan([post()], {'111_222':[
             comment('777',author='111',message='We have received your washing machine report.'),

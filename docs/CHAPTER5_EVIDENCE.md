@@ -24,7 +24,15 @@ Complaint Analysis interprets the report; Public Reply Preview writes the curren
 
 ## Preserve historical results
 
-The final December 8 backend verification passed **706 checks** with zero failures/errors. This is the current software regression result; the historical counts below retain their own dates and scopes.
+On 17 December 2026, **779 automated tests passed** with zero errors, failures or skips. Three separate headless website exercises passed 37 follow-up checks, 27 public-reply checks and 13 learning checks using temporary data and simulated platform services. Keep these figures separate from the accuracy tables.
+
+The 17 December live read check made six Facebook requests and three Threads requests. Facebook returned three top-level comments and one existing conversation was checked. Threads returned no eligible replies. Neither platform returned a new matching follow-up. The browser also opened the exact saved one-star Google review and matched its identifier and text. These checks made no public posts or changes to the main case database.
+
+A fresh fictional noise complaint used native Hermes and GPT-6 Luna in an isolated database. Complaint Analysis chose HOUSE_RULES, MODERATE and the Support team. Public Reply Preview drafted a response. Public Learning Review verified a passage using an approved general lesson from a closed demonstration case. Withdrawing that lesson invalidated the earlier draft. Staff checked the next message and retained ownership. The replacement draft used no withdrawn item. The resumed exercise recorded five agent executions and eleven model calls across three roles. The initial fixture needed a missing update timestamp and actor before the withdrawal check could proceed. The original approved record remained unchanged. No public reply was sent.
+
+On 10 December the software suite passed **753 tests**. Chapter 5, Table 5.17 preserves the original assessment results alongside the subsequent runs. The original message-type agreement was 24/26. The later run reached 26/26 on the same development set. Keep the first rerun's level disagreement in the record. These are separate observations on known examples.
+
+The 8 December backend verification passed **706 checks** with zero failures or errors.
 
 Retain the canonical report's original fixed-message scores, failed checks, provider-call total and separate later API trials. Do not replace a failed planned guidance check with its later successful follow-up.
 
@@ -32,11 +40,11 @@ The earlier scheduled Facebook/Threads trial used fictional public text and a sh
 
 December 7 verification recorded **658 passing backend checks**, a separate affected suite of **178**, **37 browser follow-up checks** and **27 public-reply browser checks**. These overlap and must not be added as independent samples. Headless Chrome used fictional databases/mocked transports: **zero new model calls, zero platform requests and zero posts**. That verification did not establish live nested follow-up acceptance.
 
-The December 8 native connection check passed through real Hermes with GPT-6 Luna. A separate live read-only connector check completed **nine API reads**: three for Threads and six for Facebook. Facebook returned one eligible top-level item and checked one bound case; neither platform returned a matching later answer. The check made no active-database writes or external posts. It establishes current selected-resource read access, while the new live nested-follow-up acceptance remains unproved.
+On 8 December the native Hermes connection passed with GPT-6 Luna. An initial nine API reads yielded one eligible Facebook item and no matching follow-up. In a later live Facebook test, a same-author reply attached to the original case. Two native roles reassessed it and prepared an unsent draft in five observed model calls. All 18 workflow checks passed. A separate Facebook noise example passed 34 evidence checks. Of two supplied items, one experience had verified use in the draft. No writing tip was used.
 
-The current Google rehearsal read a chosen one-star review live, retained its exact link and protected repeated intake. Its bounded batch returned two one-star items. The chosen report received MAINTENANCE/MODERATE and Support team handling; **six recorded native calls across three roles** included conditional diagnostic-detail extraction. Its headless UI passed without page errors, with public sending disabled. Keep this separate from the earlier four-call, two-role rehearsal.
+The 8 December isolated Google rehearsal read a chosen one-star review live, retained its exact link and protected repeated intake. Its bounded batch returned two one-star items. In this exercise the assessment was MAINTENANCE/MODERATE with Support team handling. Six native calls across three roles included diagnostic-detail extraction. The saved HIGH demonstration case and the earlier four-call rehearsal have separate records.
 
-The current isolated public-learning rehearsal recorded **39 completed native calls across five roles**. A fictional shared-corridor noise case produced a reviewed general lesson after a scripted checked outcome; the same question and a later matching complaint both showed exact quoted use. A synthetic stored send receipt and simulated same-author dissatisfaction supported native reaction analysis, staff approval and later quoted use of its communication tip. Revocation invalidated the prior draft. Failed schema/request and grounding checkpoints remain in the same resumed record, rather than being added to the 39 calls. Earlier feedback calls made before their observer was added are excluded; 39 is not a complete cost total. This proves reviewed-content reuse on fictional data, not satisfaction improvement or real platform follow-up delivery. A separate **12-check** headless UI exercise used mocked boundaries.
+The 8 December isolated public-learning rehearsal recorded **39 completed native calls across five roles**. A fictional shared-corridor noise case produced a reviewed general lesson after a scripted checked outcome; the same question and a later matching complaint both showed exact quoted use. A synthetic stored send receipt and simulated same-author dissatisfaction supported native reaction analysis, staff approval and later quoted use of its communication tip. Revocation invalidated the prior draft. Failed schema/request and grounding checkpoints remain in the same resumed record, rather than being added to the 39 calls. Earlier feedback calls made before their observer was added are excluded; 39 is not a complete cost total. This proves reviewed-content reuse on fictional data, not satisfaction improvement or real platform follow-up delivery. A separate **12-check** headless UI exercise used mocked boundaries.
 
 ## Functional discussion
 
@@ -50,7 +58,7 @@ The current isolated public-learning rehearsal recorded **39 completed native ca
 
 ## Separate live acceptance
 
-Official Google collection/replies need company OAuth/location access. Facebook/Threads reads/sends need current source-specific permission and a recorded result. New automatic nested matching needs an authorised real-platform author/thread match and genuine updated native reply; fixtures alone are insufficient.
+Official Google collection and replies need company OAuth and location access. The Facebook test demonstrated a live same-author continuation on the authorised test Page. A live Threads continuation requires its own matching reply and updated native draft. Read access alone cannot establish delivery.
 
 Real WhatsApp and external staff-alert receipts are separate shared-integration evidence. Public identity does not establish tenancy. Hosting and continuous availability differ from a local demo. Staff time saved, satisfaction, broad accuracy and long-term improvement have not been established by these development rehearsals.
 

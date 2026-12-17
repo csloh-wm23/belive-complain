@@ -120,20 +120,26 @@ class Service:
         check['finished_at']=now()
         with self.store.connect() as db:self.store.put(db,'health',check);self.store.event(db,'ai','CONNECTION_CHECK_'+check['status'],check['detail'])
         return check
-    def styles(self,db,shared=False,condo_id=None):
+    def styles(self,db,shared=False,condo_id=None,*,target=None):
+        from belive.relevance import sample_case,sample_target
+        allow_sample=target is None or sample_target(target)
         from belive import shared_memory
         if shared_memory.enabled(self,db) and not shared:
-            examples=[{'id':x['id'],'text':x['answer'],'public_question':x['question'],'verdict':'CORRECTED','sample_data':x.get('sample_data',False),'case_id':None,'at':''} for x in shared_memory.experiences(self,db)]
+            examples=[{'id':x['id'],'text':x['answer'],'public_question':x['question'],'verdict':'CORRECTED','sample_data':x.get('sample_data',False),'case_id':None,'at':''} for x in shared_memory.experiences(self,db,for_reuse=True)]
             examples += [{'id':x['id'],'text':x['tip'],'public_question':x['question'],'writing_tip':True,'verdict':'CORRECTED','scope_category':None,'sample_data':x.get('sample_data',False),'case_id':None,'at':''} for x in shared_memory.tips(self,db)]
-            return examples
+            return [x for x in examples if allow_sample or not x.get('sample_data')]
         latest={}
         for f in reversed(self.store.all(db,'feedback')): latest[f['case_id']]=f
         cases={c['id']:c for c in self.store.all(db,'case')}
         examples=[f for f in latest.values() if f['verdict'] in {'APPROVED','CORRECTED'} and
                 cases.get(f['case_id'],{}).get('status')=='CLOSED' and cases[f['case_id']].get('closure_reason')!='CUSTOMER_INACTIVE' and cases[f['case_id']].get('category') in CATEGORIES and (not shared or f.get('share'))]
-        from belive.relevance import sample_case
+        if target is not None:
+            # An approved private reply can still contain case-specific wording.
+            # Reuse across customers requires a separately approved general example.
+            examples=[f for f in examples if f.get('public_question')
+                      or (target.get('tenant_id') and cases[f['case_id']].get('tenant_id')==target['tenant_id'])]
         examples=[{**f,'sample_data':sample_case(cases[f['case_id']]),'provenance':'Sample / test complaint experience' if sample_case(cases[f['case_id']]) else 'Staff-approved complaint experience'} for f in examples]
-        if condo_id and not shared:
+        if condo_id and not shared and allow_sample:
             examples += [{**x,'scope_category':x.get('scope_category','WIFI')}
                          for x in self.store.all(db,'learned_style') if x.get('active') and x.get('scope_condo')==condo_id]
         if not shared:
@@ -142,10 +148,14 @@ class Service:
                           'public_question':x['question'],'general_scope':x['category']=='OTHER' and not domains(x['question']),
                           'writing_tip':True,'at':x['at'],'sample_data':x.get('sample_data',False),'case_id':x['case_id']}
                          for x in self.store.all(db,'reply_learning') if x.get('approved') and x['status']=='APPROVED' and x.get('scope_condo')==condo_id]
-        return sorted(examples,key=lambda x:x.get('at',''),reverse=True)
-    def public_lessons(self,db):
+        return sorted((x for x in examples if allow_sample or not x.get('sample_data')),
+                      key=lambda x:x.get('at',''),reverse=True)
+    def public_lessons(self,db,*,allow_sample=True):
         from belive import shared_memory
-        if shared_memory.enabled(self,db):return {x['id']:(x['question'],x['answer']) for x in shared_memory.experiences(self,db)}
+        from belive.relevance import sample_case
+        if shared_memory.enabled(self,db):
+            return {x['id']:(x['question'],x['answer']) for x in shared_memory.experiences(self,db,for_reuse=True)
+                    if allow_sample or not x.get('sample_data')}
         lessons={}
         seen=set()
         for feedback in self.store.all(db,'feedback'):
@@ -154,6 +164,7 @@ class Service:
             seen.add(cid)
             if feedback.get('public_question') and feedback['verdict']=='CORRECTED':
                 case=self.store.get(db,'case',cid)
+                if not allow_sample and sample_case(case):continue
                 if case['status']=='CLOSED' and case.get('closure_reason')!='CUSTOMER_INACTIVE':
                     lessons[feedback['id']]=(feedback['public_question'],feedback['text'])
                     if len(lessons)==12:break
@@ -450,6 +461,7 @@ class Service:
            'created_at':now(),'updated_at':now(),'owner':'','draft':'','analysis':None,'verification':'',
            'ack_due':None,'followup_due':None,'escalation':0,'handoff':False,'review_reason':''}
         c.update(test_flags)
+        if tenant_id and t.get('demo_only'):c['demo_only']=True
         c['automation_requested']=bool(automation.policy(self.store,db)['enabled'] and c['entrypoint'] in {'TENANT_PORTAL','TENANT_WEBSITE'})
         if risk(title+' '+description):
             c['severity']='CRITICAL';self.handoff(db,c,'Potential immediate safety risk. Staff assessment required before routine AI troubleshooting.')
@@ -717,6 +729,7 @@ class Service:
             t=self.store.get(db,'tenant',p.get('tenant_id'));note=bounded(note,8,1000)
             require(not c['tenant_id'],'Case already linked to a verified tenant')
             c['tenant_id']=t['id']
+            if t.get('demo_only'):c['demo_only']=True
             if status=='AWAITING_CONTACT':c['status']='AI_PENDING'
         elif action=='acknowledge':
             require(status in {'HUMAN_REVIEW','AI_PENDING','AWAITING_CONTACT'} or (status=='FOLLOW_UP' and (c.get('automatic_answer') or c.get('staff_followup'))),'Case is not waiting for acknowledgement')
@@ -935,13 +948,14 @@ class Service:
             require(c['severity'] not in {'HIGH','CRITICAL'} and not risk(c['description']),'High-risk case requires staff handling')
             context=self.context(db,c)
             condo_id=self.store.get(db,'tenant',c['tenant_id'])['condo_id'] if c['tenant_id'] else None
-            examples=self.styles(db,condo_id=condo_id);revision=c['revision'];job={'id':uid('AI'),'case_id':c['id'],'status':'RUNNING','at':now()}
+            examples=self.styles(db,condo_id=condo_id,target=c);revision=c['revision'];job={'id':uid('AI'),'case_id':c['id'],'status':'RUNNING','at':now()}
             public_source=c.get('entrypoint')=='PUBLIC_SOURCE' and not c['tenant_id']
-            from belive.relevance import select
+            from belive.relevance import select,sample_target
+            allow_sample=sample_target(c)
             question=c.get('public_guidance_turn',{}).get('text',c['description'])
             from belive.reply_learning import matching
-            writing_tips=matching(self,db,question,condo_id)
-            lessons=select(question,self.public_lessons(db)) if c.get('entrypoint') in {'TENANT_WEBSITE','PUBLIC_SOURCE'} and not c['tenant_id'] else {}
+            writing_tips=matching(self,db,question,condo_id,allow_sample=allow_sample)
+            lessons=select(question,self.public_lessons(db,allow_sample=allow_sample)) if c.get('entrypoint') in {'TENANT_WEBSITE','PUBLIC_SOURCE'} and not c['tenant_id'] else {}
             assisted_staff=bool(c.get('ai_assistance_pending') and c['status']=='HUMAN_REVIEW')
             self.store.put(db,'job',job)
         public_reply=''
@@ -983,8 +997,8 @@ class Service:
         with self.lock,self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             current=self.store.get(db,'case',case_id)
-            if (current['revision']!=revision or self.styles(db,condo_id=condo_id)!=examples or self.context(db,current)!=context
-                    or (public_reply and select(question,self.public_lessons(db))!=lessons)):
+            if (current['revision']!=revision or self.styles(db,condo_id=condo_id,target=current)!=examples or self.context(db,current)!=context
+                    or (public_reply and select(question,self.public_lessons(db,allow_sample=sample_target(current)))!=lessons)):
                 job['status']='STALE';job['error']='Case or reviewed guidance changed during AI work; result not applied'
             else:
                 if public_reply:

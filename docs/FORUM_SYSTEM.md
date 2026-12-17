@@ -142,7 +142,9 @@ Failed analysis jobs preserve fixed, allowlisted error codes (for example `AI_UN
 
 ## Timers, delivery and failure
 
-While the launcher runs, a 30-second loop checks pending AI, due acknowledgements/follow-ups and configured sources. Source scans run no more often than their persisted 15-minute schedule; an operator can request a bounded scan manually. Saving an authorised source starts its checks by default. Existing paused sources remain paused across restarts. Operators can pause/resume checks for an individual source; there is no server-enable setting. Background tasks are deduplicated per case/source.
+The public demo launcher starts the local server on port 8877 without starting the WhatsApp gateway, a tunnel or Meta callback setup. It uses the selected database. Its ordinary background jobs and any authorised source schedules still run. The combined launcher remains available for the connected WhatsApp workflow.
+
+A 30-second loop checks pending AI, due acknowledgements, follow-ups and enabled sources. The saved collection interval defaults to 15 minutes. Operators can change it or request a bounded scan manually. A paused source stays paused across restarts. Each import rechecks permission, the source and the date window so an old response cannot override a pause or a change of scope. Private items and nested replies returned among top-level comments are excluded. The continuation reader checks the parent and author on later replies.
 
 ### Per-source collection history
 
@@ -192,7 +194,11 @@ Changed replies requiring further handling set the persistent `public_followup_a
 
 An existing owner, handover, in-progress/follow-up state and high/critical priority are preserved. Immediate danger in an active case requests priority staff handling before routine AI diagnostics. A substantive reply created after a finished case's recorded outcome reopens it for review and revokes its old reusable lessons. Delayed collection of a reply from before that outcome, an unknown reply time, an edit with only an old creation time, or clear gratitude alone records evidence without reopening the case. Reopening preserves the earlier closure in immutable history and clears its current closure timestamp. Neither a public acknowledgement, a positive message nor an automatic draft verifies a repair or closes the case. Operator-recorded follow-ups remain visibly distinct from provider-verified collection.
 
-This feature describes a guarded application path. Controlled connector/model fixtures verify local behavior without platform writes; no new live nested-collection result, model-quality score or current company permission is implied by the implementation. Selected earlier Facebook/Threads reads and WhatsApp exchanges have been tested live, but current credentials, source access, correlated delivery and production readiness require their own observed evidence. Automatic collection, reassessment and drafting never press **Send**.
+When a staff-owned case has paused automatic handling, or its latest check failed, open **Public reply** and select **Check latest reply**. A manual check keeps staff ownership and the pause in place. A pending or failed check cannot turn an older preview into a current reply. New danger keeps priority. Staff see collection counts even when an edited item separately needs review. A platform read failure is reported separately.
+
+The authorised 8 December Facebook test matched one later answer to the existing conversation and produced a new native draft. The Threads continuation checks used controlled inputs. Automatic collection, reassessment and drafting never press **Send**.
+
+Learning checks apply when selecting examples, comparing replies and rechecking queued work. Withdrawn guidance must be excluded even during synchronisation. A title typed by a customer cannot activate sample learning. Explicitly registered demonstration cases and simulated conversations can use the corresponding sample records. In normal cases only current, approved records within scope are eligible.
 
 The prototype defaults are 30 minutes for acknowledgement and 24 hours for follow-up. Two acknowledgement escalations target backup support and then management. Two recorded follow-up cycles return an unanswered case to staff. These timers record queued attempts, not confirmed customer contact. Timers never approve a message or claim a repair. The separate configurable inactivity policy can close a case waiting for a customer reply after seven days by default, recording an unconfirmed outcome rather than verified resolution.
 
@@ -285,7 +291,7 @@ Headless signed-out public collection read two distinct low-rated written review
 
 The public rehearsal supports a permitted individual `--review-url`, optional matching immutable fallback, empty installations and honest BLOCKED results without invented content. Active-database model settings are used in memory; secrets are not copied into the isolated credentials table or report. Current connection testing passed through native Hermes/GPT-6 Luna, with direct Decisions off. This is separate from live platform permissions or delivery.
 
-Selected Facebook/Threads reads and WhatsApp exchanges have been tested live during the project. Current startup readiness still requires a correlated real inbound WhatsApp message and its delivered native reply; an old receipt, configured token or Meta acceptance alone is insufficient. The automatic nested-follow-up feature needs its own authorised live acceptance record, separate from isolated mocked regression checks. Google Business Profile collection and external staff notification delivery require their own authorised resource/gateway checks. Historical models, test doubles and formatting-only comparisons must not be presented as current quality evidence. Reviewed reuse is retrieval-based learning, not model-weight training.
+The 17 December read check confirmed access to the selected Facebook and Threads sources. An existing Facebook conversation had no new matching answer. Threads returned no eligible replies. Google browser access and official Google Business Profile access are separate. A current company WhatsApp test requires a correlated inbound message and delivery receipt. External staff notification also needs its own receipt. The internal staff queue works independently. See [dated checks](CHAPTER5_EVIDENCE.md) for the software, native model and platform results.
 
 ## Property knowledge and optional routine automation
 

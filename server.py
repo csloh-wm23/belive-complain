@@ -75,10 +75,12 @@ class Tasks:
         from belive.public_followup_jobs import run,blocked
         result=run(self.service,case_id,manual=manual)
         with self.service.store.connect() as db:current=self.service.store.get(db,'case',case_id)
-        if not blocked(current):
+        if result and result['status']=='COMPLETED' and not blocked(current):
             if manual:
-                from belive.public_draft_jobs import prepare
-                prepare(self.service,case_id,current['revision'],'Staff requested latest-reply assessment',manual=True)
+                from belive.public_draft_jobs import eligible, prepare
+                # A safety-only check may end without a valid AI assessment to draft from.
+                if eligible(current):
+                    prepare(self.service,case_id,current['revision'],'Staff requested latest-reply assessment',manual=True)
             else:self.public_preview(current)
         return result
     def public_preview(self,case):

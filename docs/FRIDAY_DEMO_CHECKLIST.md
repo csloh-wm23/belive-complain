@@ -35,12 +35,17 @@ These are separate groups, not one accuracy study. Retain their dates and fixtur
 
 | Evidence group | Recorded result | Limit |
 |---|---|---|
-| December 8 final backend regression | **706 checks passed**, zero failures/errors. | Workflow regressions, not AI answer accuracy or customer outcomes. |
+| 17 December software | 779 tests passed, no failures, errors or skips. Separate browser checks passed for follow-ups (37), drafts (27) and learning (13). | Browser exercises used isolated data and simulated platforms. |
+| 17 December read checks | The Google review matched by ID and text. Six Facebook reads returned three comments and checked one conversation. Three Threads reads returned no eligible reply. | No new matching continuation or platform write. Google used its browser link. |
+| 17 December native run | Three Hermes roles handled a new fictional noise case and later staff check. A quote confirmed lesson use. Withdrawal blocked the old draft and the new one excluded the lesson. | 11 calls in the resumed test, isolated records, no public send. |
+| 10 December evaluation | 753 software tests passed. Table 5.17 records original and later model results separately. | Keep failed examples and the original scores. |
+| 8 December Facebook | One matching follow-up stayed on the same case. Two native roles prepared the updated response. Separate evidence confirmed use of a reviewed noise lesson. | 18 workflow checks and 34 separate learning checks. No automatic public reply. |
+| December 8 backend regression | **706 checks passed**, zero failures or errors. | Workflow checks only. |
 | December 8 native connection | Real native Hermes response passed the connection check with OpenAI GPT-6 Luna. | Model readiness is separate from platform delivery. |
 | December 8 native public learning | **39 recorded completed calls across five native roles**. An approved solved-case lesson was used on the same question and a later matching complaint. A reaction-derived approved tip was used in a later draft; revocation invalidated the earlier draft. | Fictional noise scenario, scripted closure/approval and synthetic stored send receipt; no new public send. Earlier feedback calls before observer instrumentation are excluded, so 39 is not a complete cost total. Failed checkpoints were retained and overlap that resumed count. |
 | December 8 fresh Google review | A chosen one-star review read live with its exact link; bounded batch returned two one-star items. Current assessment was MAINTENANCE/MODERATE/Support team. **Six native calls across three roles**; headless UI passed. | One chosen review assessed, no public reply sent. This is separate from the historical four-call rehearsal. |
 | December 8 learning UI | **12 headless checks passed**, including supplied versus used, quoted evidence, counters and revoked-draft controls. | Fictional data and mocked boundaries; UI checks do not add independent native quality samples. |
-| December 8 read-only platform check | Facebook and Threads passed nine API reads in total. Facebook returned one eligible item and checked one bound case; neither platform yielded a matched later answer. | No active-database writes or external posts. This is current read access, not new live nested-follow-up acceptance. |
+| December 8 initial read check | Nine API reads. Facebook returned one eligible item. Neither platform returned a matching later answer. | This scan preceded the successful Facebook follow-up test. |
 | December 7 backend regression | **658 checks passed**. | Not model quality or live delivery. |
 | December 7 affected public suite | **178 checks passed**. | Overlaps the backend checks; not additional independent customer samples. |
 | December 7 browser follow-ups | **37 checks and nine server-invariant groups passed** in headless Chrome with fictional data. | Zero new model/platform calls and zero posts; no new live nested-reply acceptance. |
@@ -56,7 +61,7 @@ Historical scores and failed checks remain unchanged. [The results checklist](CH
 
 | Connection | Evidence required |
 |---|---|
-| New automatic public follow-ups | Permitted later customer answer, verified author/parent binding, same case, new native assessment/current draft. Fixtures alone are insufficient. |
+| Live Threads continuation | Verify a permitted later reply with the same author and parent, the existing case and a current native draft. The 8 December live continuation was on Facebook. |
 | Google official API | Company OAuth/location authorisation, enabled source and observed read. Browser imports are separate. |
 | Facebook/Threads test resources | Current successful scan and actual receipt for a deliberate send. Earlier access does not guarantee current tokens; test resources differ from company production. |
 | Real company WhatsApp | Verify the demonstration installation's supported onboarding, signed webhook, incoming message, same-chat response and delivery evidence while preserving the phone app. Simulator is local QA; another computer's earlier proof does not establish this installation's delivery. |

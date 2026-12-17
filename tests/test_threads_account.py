@@ -115,6 +115,17 @@ class ThreadsAccountTests(unittest.TestCase):
         self.assertEqual(request.call_count, 3)
         self.assertFalse(any(row['id'] in {'400','500'} for row in rows))
 
+    def test_only_top_level_public_replies_start_new_cases(self):
+        self.scan([parent(400)], {'400':[
+            reply(401,root_post={'id':'400'},replied_to={'id':'400'}),
+            reply(402,root_post={'id':'400'},replied_to={'id':'401'}),
+            reply(403,root_post={'id':'999'}),
+            reply(404,is_private=True), reply(405,hide_status='HIDDEN'),
+            reply(406,text=123),
+        ]})
+        cases,_ = self.snapshot()
+        self.assertEqual([c['source_id'] for c in cases],['401'])
+
     def test_future_posts_are_discovered_and_unchanged_replies_do_not_duplicate(self):
         posts = [parent(400)]
         replies = {'400':[reply(401)]}

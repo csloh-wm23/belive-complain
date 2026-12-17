@@ -16,7 +16,7 @@ def lesson_text(item):
 
 def experiences(service,db):
     from belive import shared_memory
-    if shared_memory.enabled(service,db):return shared_memory.experiences(service,db)
+    if shared_memory.enabled(service,db):return shared_memory.experiences(service,db,for_reuse=True)
     approved=service.public_lessons(db)
     feedback={f['id']:f for f in service.store.all(db,'feedback')}
     result=[]
@@ -71,11 +71,21 @@ def command(service,db,name,p):
     return {'id':item['id'],'status':item['status']}
 
 
+def _still_approved(service,db,run):
+    return ((not run.get('experience') or run['experience'] in experiences(service,db))
+            and (not run.get('writing_tip') or run['writing_tip'] in writing_tips(service,db,run['question'])))
+
+
 def execute(service,run_id):
     from belive.ai import SupportAI,failure_code
     with service.lock,service.store.connect() as db:
         run=service.store.get(db,'learning_run',run_id)
         if run['status'] not in {'BASELINE_QUEUED','IMPROVED_QUEUED'}:return
+        if not _still_approved(service,db,run):
+            run.update(status='STALE',error='The approved experience changed or was revoked. Start a new comparison.')
+            service.store.put(db,'learning_run',run)
+            service.store.event(db,run_id,'LEARNING_STALE','Review changed before comparison started')
+            return
         baseline=run['status']=='BASELINE_QUEUED';revision=run['revision']
         run['status']='BASELINE_RUNNING' if baseline else 'IMPROVED_RUNNING';service.store.put(db,'learning_run',run)
     stage='baseline' if baseline else 'improved'
@@ -96,7 +106,7 @@ def execute(service,run_id):
     except Exception as exc:value=None;error=failure_code(exc)
     with service.lock,service.store.connect() as db:
         current=service.store.get(db,'learning_run',run_id)
-        if current['revision']!=revision or (run.get('experience') and run['experience'] not in experiences(service,db)) or (run.get('writing_tip') and run['writing_tip'] not in writing_tips(service,db,run['question'])):
+        if current['revision']!=revision or not _still_approved(service,db,run):
             current.update(status='STALE',error='The approved experience changed or was revoked. Start a new comparison.')
         elif error:current.update(status='FAILED',error=error)
         else:
