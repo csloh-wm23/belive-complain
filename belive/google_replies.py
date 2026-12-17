@@ -1,4 +1,4 @@
-"""Explicitly reviewed Google Business Profile replies through the official API."""
+"""Approved Google Business Profile replies through the official API."""
 import os
 import re
 from urllib.error import HTTPError
@@ -29,9 +29,14 @@ def readiness(store,db,case):
 
 def publish(service,p,actor,key):
     from belive.service import require
+    require(p.get('confirmed') is True,'Review the exact reply and confirm public posting first')
+    return _publish(service,p,actor,key)
+
+
+def _publish(service,p,actor,key,*,automatic_attempt=None):
+    from belive.service import require
     require(isinstance(key,str) and 8<=len(key)<=150,'A request idempotency key is required')
     text=bounded(p.get('text'),1,3000)
-    require(p.get('confirmed') is True,'Review the exact reply and confirm public posting first')
     attempt_id=digest(str(p.get('id'))+':'+key)
     fingerprint=digest(str(p.get('id'))+':'+text+':'+str(p.get('replace_existing') is True))
     with service.lock,service.store.connect() as db:
@@ -61,10 +66,14 @@ def publish(service,p,actor,key):
         require(bounded(review.get('comment'),1,6000)==description,'The Google review changed; import and review its latest text before posting')
         existing=review.get('reviewReply',{}).get('comment','')
         require(not existing or existing==text or p.get('replace_existing') is True,'This review already has a company reply. Explicitly allow replacing it before posting')
+        require(not automatic_attempt or not existing, 'This review already has a company response.')
         if existing==text:receipt=review['reviewReply']
         else:
             with service.lock,service.store.connect() as db:
                 current=service.store.get(db,'case',case['id'])
+                if automatic_attempt:
+                    from belive.public_replies import _automatic_check
+                    _automatic_check(service,db,current,text,automatic_attempt)
                 if current.get('public_reply_preview',{}).get('learning_fingerprint'):
                     from belive import public_learning
                     require(public_learning.current(service,db,current),'Approved learning changed; no reply was posted')

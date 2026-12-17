@@ -674,9 +674,17 @@ class Service:
                 require(selected['platform']==source['platform'],'Update a source within its existing platform')
                 require(not matching or matching['id']==selected['id'],'This API resource already has a saved source. Update that source instead.')
             previous=selected or matching
+            if 'auto_reply_simple' in p:
+                require(type(p['auto_reply_simple']) is bool, 'Choose whether to send approved SIMPLE replies automatically')
+                if p['auto_reply_simple']:
+                    require(selected and selected['resource']==source['resource'] and selected['enabled']
+                            and selected['authorised'] and source['enabled'],
+                            'Save and enable this exact source before allowing automatic replies')
+                    require(p.get('confirm_auto_reply') is True, 'Confirm public posting for this exact source')
             if previous:
                 config={k:v for k,v in source.items() if k in {'platform','resource','authorised','enabled','lookback_days','account_name','own_reply_test_id','own_reply_test_expires_at','public_test'}}
                 if 'enabled' not in p:config['enabled']=previous['enabled']
+                if 'lookback_days' not in p:config['lookback_days']=previous.get('lookback_days',30)
                 changed=any(previous.get(k,30 if k=='lookback_days' else None)!=v for k,v in config.items())
                 source={**previous,**config,'id':previous['id']}
                 if any(k in config and config[k]!=previous.get(k) for k in ('own_reply_test_id','own_reply_test_expires_at')):
@@ -686,6 +694,17 @@ class Service:
                 if 'public_test' in config and config['public_test']!=previous.get('public_test'):
                     source.pop('public_test_used_at',None);source.pop('public_test_claim',None)
                 if changed:source.update(next_scan=now(),status='READY',error='')
+            # Posting consent belongs to one active resource. Never carry it across a pause or a change of target.
+            was_on=bool(previous and previous.get('auto_reply_simple') is True and previous.get('auto_reply_since'))
+            same_target=bool(previous and previous['enabled'] and previous['resource']==source['resource'])
+            source['auto_reply_simple']=source['enabled'] and p.get('auto_reply_simple',was_on and same_target)
+            if not source['auto_reply_simple']:
+                source.pop('auto_reply_since',None)
+            elif not (was_on and same_target):
+                source['auto_reply_since']=now()
+            if was_on!=source['auto_reply_simple']:
+                event='SIMPLE_AUTO_REPLY_ENABLED' if source['auto_reply_simple'] else 'SIMPLE_AUTO_REPLY_DISABLED'
+                self.store.event(db,source['id'],event,p.get('_actor','operator')+' on '+source['platform']+' '+source['resource'])
             self.store.put(db,'source',source);self.store.event(db,source['id'],'SOURCE_CONFIGURED','Explicit operator-selected API resource');return source
         if name in {'approve_message','reject_message'}:
             m=self.store.get(db,'outbox',p.get('id'));require(support_notification(m),'Notification is outside tenant complaint support');require(m['status']=='PENDING_APPROVAL','Message already decided or attempted')
@@ -876,7 +895,7 @@ class Service:
         return sorted((item for item in self.store.all(db,'public_followup') if item['case_id']==case_id),
                       key=lambda item:item['created_at'])
 
-    def prepare_public_preview(self, case_id, revision, actor):
+    def prepare_public_preview(self, case_id, revision, actor, *, prefer_approved=False):
         from belive import public_preview, public_diagnostics, public_learning
         from belive.public_followup_jobs import blocked
         with self.lock, self.store.connect() as db:
@@ -893,12 +912,18 @@ class Service:
             learning = public_learning.select(self,db,case,followups)
             context = public_preview.context(case,followups,learning)
             input_fingerprint = public_preview.fingerprint(context)
+            approved = None
+            if prefer_approved and not learning:
+                from belive.simple_auto import template_text
+                approved = template_text(self, db, case)
         try:
-            diagnostic = public_diagnostics.prepare(self,context)
+            # The selected public wording is the entire response. Do not ask a model to rewrite it.
+            diagnostic = (dict(state='NOT_APPLICABLE', details={}, research_summary='', sources=[])
+                          if approved else public_diagnostics.prepare(self,context))
             context.update(research_state=diagnostic['state'],research_details=diagnostic['details'],
                            research_summary=diagnostic['research_summary'],research_sources=diagnostic['sources'],
                            research_clarification=diagnostic.get('clarification',''))
-            reply = self.ai.public_reply_preview(context)
+            reply = approved or self.ai.public_reply_preview(context)
             try:
                 public_diagnostics.validate_reply(self,context,reply)
             except public_diagnostics.DiagnosticReviewFailure as rejected:
@@ -920,7 +945,7 @@ class Service:
                     'Case changed. Reviewed learning or source details changed while preparing the preview.')
             usage = getattr(reply,'learning_usage',public_learning.unused())
             current['public_reply_preview'] = {
-                'text': str(reply), 'agent': 'Public Reply Preview Agent', 'at': now(),
+                'text': str(reply), 'agent': 'Approved SIMPLE guidance' if approved else 'Public Reply Preview Agent', 'at': now(),
                 'source_version': current['source_versions'][-1],
                 'format_version':public_preview.VERSION,'input_fingerprint':input_fingerprint,
                 'research_state':diagnostic['state'],'device_details':diagnostic['details'],
@@ -1001,11 +1026,15 @@ class Service:
                     or (public_reply and select(question,self.public_lessons(db,allow_sample=sample_target(current)))!=lessons)):
                 job['status']='STALE';job['error']='Case or reviewed guidance changed during AI work; result not applied'
             else:
+                if public_source:
+                    current.pop('public_guidance_prepared', None)
+                    current.pop('public_guidance_topics', None)
                 if public_reply:
                     if public_source:
                         current.update(status='AWAITING_CONTACT',severity='LOW',draft=public_reply,
                                        next_action='Public guidance prepared; no reply posted to the source',
-                                       category=result['category'], analysis=result, public_guidance_prepared=True)
+                                       category=result['category'], analysis=result, public_guidance_prepared=True,
+                                       public_guidance_topics=list(decision['topics']))
                         current['draft_writer']={'kind':'AI','content_hash':digest(public_reply)}
                         job['agent_trace']=result.get('agent_trace',[])
                         self.store.event(db,case_id,'PUBLIC_GUIDANCE_PREPARED','Draft prepared locally; no external reply sent')

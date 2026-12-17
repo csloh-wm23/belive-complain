@@ -55,8 +55,53 @@ class PublicFollowupUITests(unittest.TestCase):
     def check_ui(self, body):
         script = HARNESS + body + '\n})().catch(error=>{console.error(error);process.exitCode=1;});'
         result = subprocess.run(['node', '-', str(APP)], input=script,
-                                capture_output=True, text=True, timeout=15)
+                                capture_output=True, encoding="utf-8", timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_only_an_admin_can_confirm_automatic_public_posting_for_a_saved_source(self):
+        self.check_ui(r"""
+const src={id:'SRC-1',platform:'FACEBOOK',resource:'123/feed',authorised:true,enabled:true};
+state.sources=[src];
+state.operator={role:'SUPPORT'};
+assert.doesNotMatch(ctx.simpleSourceSetting(src),/data-auto-simple/);
+state.operator.role='ADMIN';
+const markup=ctx.simpleSourceSetting(src);
+assert.match(markup,/data-auto-simple="SRC-1"/);
+assert.match(markup,/data-auto-consent hidden/);
+assert.match(markup,/Confirm automatic posting/);
+assert.doesNotMatch(markup,/ checked/);
+assert.equal(ctx.simpleSourceSetting({...src,enabled:false}),'');
+const callsSent=[];
+ctx.run=async (route,payload)=>callsSent.push([route,payload]);
+const btn={dataset:{enableSimple:src.id},closest:()=>({querySelector:()=>({checked:true})}),hasAttribute:()=>false};
+for(const fn of handlers)await fn({target:{closest:()=>btn}});
+assert.equal(callsSent.length,1);
+const [route,payload]=callsSent[0];
+assert.equal(route,'source');
+assert.equal(payload.id,src.id);
+assert.equal(payload.resource,src.resource);
+assert.equal(payload.auto_reply_simple,true);
+assert.equal(payload.confirm_auto_reply,true);
+""")
+
+    def test_automatic_delivery_shows_actual_reply_and_preserves_later_manual_followup(self):
+        self.check_ui(r"""
+Object.assign(c,{status:'AWAITING_CONTACT',severity:'LOW',public_followup_assessment_pending:false,
+    public_preview_current:true,public_reply_job:{status:'COMPLETE'},public_reply:{
+        automatic:true,status:'POSTED',text:'Approved answer <only>',detail:'Platform confirmed.'}});
+let html=render();
+assert.match(html,/Automatic SIMPLE reply · POSTED/);
+assert.match(html,/Approved answer &lt;only&gt;/);
+assert.doesNotMatch(html,/data-send-public|id="publicReplyText"|Earlier draft/);
+c.public_followups=[{text:'I still need help.'}];
+html=render();
+assert.match(html,/data-send-public/);
+assert.match(html,/Approved answer &lt;only&gt;/);
+c.public_reply.status='FAILED';
+html=render();
+assert.match(html,/Automatic SIMPLE reply · FAILED/);
+assert.doesNotMatch(html,/Approved answer &lt;only&gt;/);
+""")
 
     def test_paused_and_failed_updates_have_one_check_even_for_urgent_staff_cases(self):
         self.check_ui(r"""

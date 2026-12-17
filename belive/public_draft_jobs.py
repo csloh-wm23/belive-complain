@@ -224,7 +224,10 @@ def _execute(service, job):
     result = None
     try:
         with credential_scope(service.store.path):
-            result = service.prepare_public_preview(job['id'], job['revision'], job['actor'])
+            with service.store.connect() as db:
+                original = service.store.get(db, 'case', job['id'])
+            options = {'prefer_approved': True} if original.get('public_guidance_prepared') and not job.get('manual') else {}
+            result = service.prepare_public_preview(job['id'], job['revision'], job['actor'], **options)
     except Exception as exc:
         failure = exc
     except BaseException:
@@ -248,6 +251,14 @@ def _execute(service, job):
             raise ValueError(_STALE)
         if failure is not None:
             raise ValueError(message) from failure
+        if not job.get('manual') and case.get('auto_reply_origin'):
+            from belive.simple_auto import maybe_send
+            try:
+                maybe_send(service, case['id'])
+            except (ValueError, KeyError):
+                with service.store.connect() as db:
+                    service.store.event(db, case['id'], 'AUTO_REPLY_HELD',
+                                        'Automatic delivery stopped. Review the current case and source before sending.')
         return result
     finally:
         with _ACTIVE_LOCK:

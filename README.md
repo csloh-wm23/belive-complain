@@ -12,7 +12,7 @@ Production AI executes through official native Hermes **`run_agent.AIAgent`**. *
 4. Before saving credentials on a new computer, run `python scripts/knowledge_backup.py runtime` in the extracted folder. For AI replies install Git, run **Install Hermes Agent.bat** once with internet access and restart the website. Under **System setup → AI & knowledge → Connection settings**, save the authorised settings and select **Test AI connection**. The dashboard can open without AI credentials.
 5. Obtain the reviewed-knowledge archive and matching recovery key privately. Place the archive at `knowledge/team-memory.enc.json` before using **Self-learning → Team knowledge backup → Restore on another computer** to import the key. The source repository supplies neither file, credentials nor customer data.
 
-The public launcher uses your selected database and any enabled collection schedules. Public replies remain drafts until an operator explicitly sends them. See [AI setup](docs/AI_KEY_SETUP.md), [private connection settings](docs/CREDENTIAL_SETTINGS.md) and [private knowledge transfer](docs/SHARED_MEMORY.md).
+The public launcher uses your selected database and any enabled collection schedules. Public replies start in review mode. An administrator can turn on [automatic SIMPLE replies](docs/PUBLIC_MONITORING_REFERENCE.md#automatic-simple-replies) independently for each source. See [AI setup](docs/AI_KEY_SETUP.md), [private connection settings](docs/CREDENTIAL_SETTINGS.md) and [private knowledge transfer](docs/SHARED_MEMORY.md).
 
 Use the [plain-language operating guide](docs/FYP_DEMO_GUIDE.md), [public-monitoring guide](docs/LOH_PUBLIC_COMPLAINT_DEMO.md) and [rehearsal checklist](docs/FRIDAY_DEMO_CHECKLIST.md). Public documentation uses presenter roles and generic examples; detailed private evidence and account information must stay outside Git.
 
@@ -20,7 +20,7 @@ Use the [plain-language operating guide](docs/FYP_DEMO_GUIDE.md), [public-monito
 
 | Workflow | What happens | Limit |
 |---|---|---|
-| Public monitoring | A selected permitted public source is collected, assessed and routed. A separate agent automatically prepares a source-specific local reply draft. | Sending requires a deliberate operator action and an authorised official API connection. Browser reads and scheduled official-API reads are separate. |
+| Public monitoring | A selected permitted public source is collected, assessed and routed. A separate agent automatically prepares a source-specific local reply draft. | An authorised official API is required. Only selected pre-approved SIMPLE wording can be sent automatically. Browser reads and scheduled official-API reads are separate. |
 | Private support | A tenant messages the configured company WhatsApp channel. The website is the internal staff dashboard and contact entry. | Selected exchanges have been tested live; current connection readiness still needs correlated incoming-message and delivery evidence. The local simulator is QA only. |
 
 The [contact website](http://127.0.0.1:8877/belive) opens the configured company chat. Opening the link sends nothing and does not prove the AI channel is connected. Retained website complaints use private browser-scoped tracking; that fallback is separate from WhatsApp support.

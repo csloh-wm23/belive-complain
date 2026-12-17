@@ -4,6 +4,16 @@ For the short click-and-say script, use [Public complaint demo](LOH_PUBLIC_COMPL
 
 Your part starts with a selected permitted public source and produces a saved complaint, an explained decision, a staff destination and a tailored reply draft. An operator can review and send that draft to the exact original item through an authorised official API connection. Private support continues through the same ticket workflow.
 
+## Automatic SIMPLE replies
+
+In **Public reviews → Configure platform sources**, find the saved source and check **Send approved SIMPLE replies automatically on this source**. Review the destination and select **Confirm automatic posting**. This permits public messages from the connected account without a separate click for each qualifying reply. Uncheck it to stop. Each source starts off. Pausing or changing the source clears permission.
+
+Only new original items created after activation and less than 24 hours old qualify. BeLive requires a confirmed SIMPLE complaint, a matching service category and one fixed public answer for a phone Wi-Fi check or a report about Wi-Fi, maintenance, cleaning or noise. The account must have publishing access. Google also needs an authorised Business Profile connection and local publishing enabled. A browser import cannot post. Staff review AI-written drafts and replies using lessons. Registered test cases, follow-ups, edits and cases that need staff stay out of automatic delivery.
+
+Check **Public reply** on the case for the exact sent text and platform result. A draft alone proves no delivery. If confirmation is missing, check the original conversation before taking any further action. BeLive does not retry an uncertain send. Leave this setting off for a read-only demonstration.
+
+**Live Facebook check, 18 December 2026.** An operator started a scan restricted to one fictional Wi-Fi comment on an authorised test Page. Native Hermes assessed the complaint and selected approved guidance. BeLive posted it automatically. Reading the conversation back confirmed the same reply ID, text and parent comment. Facebook recorded 33 seconds between the comment and reply. A second scan left one case and one reply. This timing applies to that run only. Automatic posting was switched off afterwards.
+
 ## Start
 
 1. Launch BeLive and open [the staff dashboard](http://127.0.0.1:8877/).

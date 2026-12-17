@@ -729,6 +729,9 @@ def scan(service,source_id):
                         current_case=service.store.get(db,'case',c['id'])
                         _source_metadata(service,db,current_case,item)
                         public_followups.enrich_original(service,db,source,current_case,item)
+                        if c['id'] not in before_ids and c['id'] not in results and source.get('auto_reply_simple'):
+                            from belive.simple_auto import remember_source
+                            remember_source(service, db, source, current_case)
             results.append(c['id'])
         with service.lock,service.store.connect() as db:
             anchors=public_followups.anchors(service,db,source)

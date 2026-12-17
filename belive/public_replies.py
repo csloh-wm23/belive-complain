@@ -1,4 +1,4 @@
-"""Explicit staff-approved replies to the exact collected platform object.
+"""Staff-reviewed and administrator-enabled SIMPLE replies to the exact collected platform object.
 
 Only official APIs are used. An uncertain write is never retried automatically.
 """
@@ -92,12 +92,12 @@ def _provenance(service, db, case):
                 and row['hash'] == digest(case.get('description', '')))
 
 
-def _binding(service, db, case):
+def _binding(service, db, case, source_id=None):
     platform, target = case.get('platform'), case.get('source_id', '')
     facebook_comment=(platform=='FACEBOOK' and case.get('public_source_kind')=='FACEBOOK_COMMENT')
     _check(_object_id(target), 'This case has no exact official platform object ID. A webpage link alone cannot be used to send.')
     sources = [s for s in service.store.all(db, 'source') if s.get('platform') == platform
-               and s.get('authorised') is True]
+               and s.get('authorised') is True and (source_id is None or s.get('id') == source_id)]
     if platform == 'THREADS':
         _check(bool(re.fullmatch(r'\d+', target)), 'Threads needs the exact numeric reply ID from the official API.')
         parent = case.get('parent_source_id', '')
@@ -176,7 +176,7 @@ def eligibility(service, case, db=None):
         return _eligibility(service, case, connection)
 
 
-def _verify_target(platform, binding, token, version, description):
+def _verify_target(platform, binding, token, version, description, author=None):
     base = THREADS_API if platform == 'THREADS' else 'https://graph.facebook.com/' + version + '/'
     profile = _api(base + 'me?' + urlencode({'fields': 'id,username' if platform == 'THREADS' else 'id,name,category'}), token)
     account = profile.get('id')
@@ -192,12 +192,20 @@ def _verify_target(platform, binding, token, version, description):
         _check(owner.get('id') == parent and owner_id == account, 'The selected parent is not owned by the connected company account. No reply was sent.')
         field = 'text' if platform == 'THREADS' else 'message'
         fields = 'id,' + field + (',can_comment' if platform == 'FACEBOOK' else '')
+        if author:
+            fields += ',from,is_private' if platform == 'FACEBOOK' else ',username,is_reply_owned_by_me'
         query={'fields':fields,'limit':100}
         if platform=='FACEBOOK':query.update(limit=FACEBOOK_COMMENT_LIMIT,filter='toplevel',order='reverse_chronological')
         response = _api(base + parent + ('/replies?' if platform == 'THREADS' else '/comments?')
                         + urlencode(query), token)
         item = next((x for x in response.get('data', []) if isinstance(x, dict) and x.get('id') == target), None)
         _check(item is not None, 'The exact complaint could not be confirmed under the authorised parent. Refresh collection before sending.')
+        if author:
+            from belive.connectors import _public_author_key
+            _check(_public_author_key(platform, item) == author and not item.get('is_private')
+                   and not item.get('is_reply_owned_by_me') and author != 'FACEBOOK:' + account
+                   and author != 'THREADS:' + str(profile.get('username', '')).casefold(),
+                   'The original customer could not be confirmed. No reply was sent.')
         if platform == 'FACEBOOK':
             _check(item.get('can_comment') is True, 'Facebook does not confirm that this comment can receive a reply.')
     else:
@@ -213,6 +221,9 @@ def _save(service, case_id, attempt, result, event=None):
         db.execute('BEGIN IMMEDIATE')
         case = service.store.get(db, 'case', case_id)
         case['public_reply'] = dict(result);case['revision'] += 1
+        if result.get('automatic'):
+            case['next_action'] = ('SIMPLE reply posted. Watch this conversation for follow-ups.'
+                                   if result['status'] == 'POSTED' else result.get('detail', result['stage']))
         service.store.put(db, 'case', case)
         attempt['result'] = dict(result)
         service.store.put(db, 'public_reply_attempt', attempt)
@@ -234,8 +245,19 @@ def _learning_check(service, db, case):
 
 
 def publish(service, p, actor, key):
-    _check(isinstance(key, str) and 8 <= len(key) <= 150, 'A request idempotency key is required')
     _check(p.get('confirmed') is True, 'Review the exact reply and approve sending it publicly first')
+    return _publish(service, p, actor, key, automatic=False)
+
+
+def _automatic_check(service, db, case, text, attempt_id=None):
+    from belive.simple_auto import approved_text
+    _check(approved_text(service, db, case, attempt_id) == text,
+           'The case no longer qualifies for automatic delivery. The draft is available for review.')
+
+
+def _publish(service, p, actor, key, *, automatic):
+    # This flag is never read from the client request.
+    _check(isinstance(key, str) and 8 <= len(key) <= 150, 'A request idempotency key is required')
     _check(isinstance(actor, str) and 1 <= len(actor) <= 120, 'An authenticated staff actor is required')
     text = bounded(p.get('text'), 1, 3000)
     request_id = digest(key)
@@ -254,6 +276,8 @@ def publish(service, p, actor, key):
         _check(case['revision'] == p.get('revision'), 'Case changed; reload before sending')
         _check(not p.get('platform') or p['platform'] == case['platform'], 'The platform does not match the selected case')
         _check(not p.get('source_id') or p['source_id'] == case['source_id'], 'The source does not match the selected case')
+        if automatic:
+            _automatic_check(service, db, case, text)
         ready = _eligibility(service, case, db);_check(ready['ready'], ready['reason'])
         platform = case['platform']
         if platform == 'THREADS':
@@ -261,7 +285,8 @@ def publish(service, p, actor, key):
         previous = case.get('public_reply') or {}
         if previous.get('status') == 'POSTED' and previous.get('text') == text and previous.get('target_id') == case['source_id']:
             return previous
-        binding = None if platform == 'GOOGLE' else _binding(service, db, case)
+        origin = case['auto_reply_origin']['source_id'] if automatic else None
+        binding = None if platform == 'GOOGLE' else _binding(service, db, case, origin)
         identity = digest(json.dumps([platform, case['source_id'], text, case['public_reply_preview']['input_fingerprint']], sort_keys=True))
         if prior_request:
             _check(attempt['result'].get('identity') == identity, 'Idempotency mismatch: source or reviewed inputs changed')
@@ -288,6 +313,9 @@ def publish(service, p, actor, key):
         result['learning_provided'] = preview.get('learning_provided', public_learning.provided([]))
         result['learning_used'] = preview.get('learning_used', public_learning.unused()) if text == preview['text'] else {
             **public_learning.unused(), 'explanation': 'Staff edited the draft. This exact edited text was not re-reviewed for lesson use.'}
+        if automatic:
+            result.update(automatic=True, guidance_topic=case['public_guidance_topics'][0],
+                          learning_provided=public_learning.provided([]), learning_used=public_learning.unused())
         if case.get('public_collection_binding'):
             result['public_collection_binding'] = {k: case['public_collection_binding'].get(k) for k in
                 ('platform', 'resource', 'source_author_key', 'original_source_id', 'platform_root_id', 'source_id')}
@@ -295,7 +323,10 @@ def publish(service, p, actor, key):
         reserved_revision = case['revision']
         service.store.put(db, 'case', case)
         attempt['result'] = dict(result);service.store.put(db, 'public_reply_attempt', attempt)
-        service.store.event(db, case['id'], 'PUBLIC_REPLY_APPROVED', actor + ': exact reviewed public text approved for ' + LABELS[platform])
+        if automatic:
+            service.store.event(db, case['id'], 'SIMPLE_AUTO_REPLY_STARTED', result['guidance_topic'])
+        else:
+            service.store.event(db, case['id'], 'PUBLIC_REPLY_APPROVED', actor + ': exact reviewed public text approved for ' + LABELS[platform])
     writing = False
     try:
         if platform == 'GOOGLE':
@@ -305,19 +336,29 @@ def publish(service, p, actor, key):
                     live = service.store.get(db, 'case', case['id'])
                     _check(live['revision'] == reserved_revision, 'Case changed before sending. No reply was sent.')
                     _learning_check(service, db, live)
-                receipt = google_replies.publish(service, {**p, 'revision': reserved_revision}, actor, 'public-' + digest(key))
+                    if automatic:
+                        _automatic_check(service, db, live, text, attempt['id'])
+                google_payload = {**p, 'revision': reserved_revision}
+                if automatic:
+                    receipt = google_replies._publish(service, google_payload, actor, 'public-' + digest(key),
+                                                      automatic_attempt=attempt['id'])
+                else:
+                    receipt = google_replies.publish(service, google_payload, actor, 'public-' + digest(key))
             result.update(receipt, platform=platform, target_label=LABELS[platform], stage='COMPLETE')
             if result.get('status') == 'POSTED':
                 result.setdefault('posted_at', now())
         else:
             token = get_value('BELIVE_' + platform + '_TOKEN', database=service.store.path)
             version = get_value('BELIVE_FACEBOOK_VERSION', database=service.store.path) if platform == 'FACEBOOK' else ''
-            account = _verify_target(platform, binding, token, version, case['description'])
+            author = case['public_collection_binding']['source_author_key'] if automatic else None
+            account = _verify_target(platform, binding, token, version, case['description'], author)
             with service.lock:
                 with service.store.connect() as db:
                     live = service.store.get(db, 'case', case['id'])
                     _check(live['revision'] == reserved_revision and _provenance(service, db, live), 'Case changed before sending. No reply was sent.')
                     _learning_check(service, db, live)
+                    if automatic:
+                        _automatic_check(service, db, live, text, attempt['id'])
                 if platform == 'FACEBOOK':
                     result.update(status='SENDING', stage='POST_COMMENT')
                     _save(service, case['id'], attempt, result, 'PUBLIC_REPLY_SENDING')
@@ -349,7 +390,10 @@ def publish(service, p, actor, key):
                     else:
                         _check(state == 'FINISHED', 'The saved container is not confirmed ready; check Threads before another attempt.')
                         with service.store.connect() as db:
-                            _learning_check(service, db, service.store.get(db, 'case', case['id']))
+                            live = service.store.get(db, 'case', case['id'])
+                            _learning_check(service, db, live)
+                            if automatic:
+                                _automatic_check(service, db, live, text, attempt['id'])
                         result.update(status='SENDING', stage='PUBLISH_CONTAINER')
                         _save(service, case['id'], attempt, result, 'PUBLIC_REPLY_SENDING')
                         writing = True
