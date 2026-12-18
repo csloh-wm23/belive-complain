@@ -121,7 +121,7 @@ def discover(service,db,case):
             item={**old,'question':question,'reply':redact(post['text']),'customer_feedback':redact(followup['text']),
                   'status':'PENDING','approved':False,'revision':old['revision']+1,'at':now(),'tip':'','reason':'','cause':'',
                   'reaction':'','tone':'','signal':signal,'preview':None,'preview_status':None,'error':'','supersedes_revision':old['revision']}
-            for field in ('reviewed_by','reviewed_at','error_type'):item.pop(field,None)
+            for field in ('reviewed_by','reviewed_at','error_type','reviewed_draft'):item.pop(field,None)
         else:
             reply_learning.add(service,db,case,{'id':reply_id,'text':post['text']},{'id':feedback_id,'text':followup['text']},question,signal=signal)
             item=service.store.get(db,'reply_learning',key)

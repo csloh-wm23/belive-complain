@@ -178,26 +178,31 @@ function renderReplyFeedback(status){
     const markup=summary+((status.reply_learning||[]).map(item=>{
         const busy=replyFeedbackBusy||['ANALYSING','REVIEWING','APPROVAL_QUEUED'].includes(item.status);
         const tip=replyFeedbackDrafts.get(item.id)??item.tip;
+        const review=item.draft_review;
+        const editable=Boolean(review)||item.status==='PROPOSED';
         return `<article class="record-card" data-reply-feedback="${esc(item.id)}"><div class="card-heading"><strong>${esc(names[item.status]||item.status)}</strong><button type="button" class="text-button" data-case="${esc(item.case_id)}">Source case ${esc(item.case_id)}</button></div>
         <p class="eyebrow">${item.sample_data?'SAMPLE / TEST conversation':'Recorded complaint conversation'}</p>
         ${item.source_kind==='PUBLIC_PLATFORM_REACTION'?`<p><strong>${esc(({FACEBOOK:'Facebook',THREADS:'Threads'})[item.platform]||item.platform)} customer reaction</strong> · Confirmed posted reply ${esc(item.public_reply_receipt_id)}</p>`:''}
         ${item.feedback_attribution?`<p>Feedback linked by: ${esc(({EXPLICIT_WHATSAPP_QUOTE:'customer’s quoted WhatsApp reply',LATEST_WHATSAPP_REPLY:'latest WhatsApp reply; review topic relevance',EXPLICIT_PUBLIC_REPLY_PARENT:'verified customer reply beneath the confirmed public reply',LATEST_CONFIRMED_PUBLIC_REPLY:'same customer in the same thread after the confirmed public reply'})[item.feedback_attribution]||item.feedback_attribution)}</p>`:''}<p><b>Original question</b> ${esc(item.question)}</p><p><b>Reply we sent</b></p><blockquote>${esc(item.reply)}</blockquote><p><b>Customer feedback afterward</b></p><blockquote>${esc(item.customer_feedback)}</blockquote>
         ${item.tone?`<p><b>Customer tone</b> ${esc(item.tone.toLowerCase())} · <b>Reaction</b> ${esc(item.reaction.toLowerCase())}</p>`:''}
         ${item.reason?`<p><b>AI assessment · ${esc(item.cause.replaceAll('_',' '))}</b> ${esc(item.reason)}</p><p class="muted">This is an assessment, not proof of what caused the complaint.${item.cause==='SERVICE_ACTION'?' Staff action is still needed; a writing tip does not resolve it.':''}</p>`:''}
-        ${item.tip?`<label>Writing improvement tip from this feedback<textarea data-feedback-tip="${esc(item.id)}" maxlength="1000" ${item.status==='PROPOSED'?'':'readonly'}>${esc(tip)}</textarea></label>`:''}
-        ${item.status==='PROPOSED'?`<label><input type="checkbox" data-tip-confirm="${esc(item.id)}"> I reviewed this as reusable writing advice without private facts or unverified promises.</label>`:''}
+        ${review?`<p><b>The issue is still open.</b> Review the new draft below. Save only a general writing tip. This sends nothing and leaves the case with staff.</p><blockquote>${esc(review.text)}</blockquote>`:''}
+        ${item.reviewed_draft&&item.approved?`<p><b>Reviewed draft · saved locally</b></p><blockquote>${esc(item.reviewed_draft)}</blockquote>`:''}
+        ${item.tip||review?`<label>${review?'What should future replies do differently?':'Writing improvement tip from this feedback'}<textarea data-feedback-tip="${esc(item.id)}" maxlength="1000" ${editable?'':'readonly'}>${esc(tip)}</textarea></label>`:''}
+        ${editable?`<label><input type="checkbox" data-tip-confirm="${esc(item.id)}"> I reviewed this as reusable writing advice without private facts or unverified promises.</label>`:''}
         <div class="case-actions">${item.status==='FAILED'?`<button type="button" data-reply-learning-action="analyse" data-feedback-id="${esc(item.id)}" ${busy?'disabled':''}>Retry feedback analysis</button>`:''}
-        ${item.status==='PROPOSED'?`<button class="primary" type="button" data-reply-learning-action="approve" data-feedback-id="${esc(item.id)}" ${busy?'disabled':''}>Approve & use writing tip</button>`:''}
+        ${editable?`<button class="primary" type="button" data-reply-learning-action="${review?'approve_draft_tip':'approve'}" data-draft-hash="${esc(review?.hash)}" data-feedback-id="${esc(item.id)}" ${busy?'disabled':''}>${review?'Approve example & review tip for safety':'Approve & use writing tip'}</button>`:''}
         </div><details><summary>More feedback options</summary><div class="case-actions">
         ${!item.approved&&!busy?`<button type="button" data-reply-learning-action="analyse" data-feedback-id="${esc(item.id)}">Reanalyse feedback</button>`:''}
         ${item.approved?`<button type="button" data-reply-learning-action="test" data-feedback-id="${esc(item.id)}" ${busy||['QUEUED','RUNNING'].includes(item.preview_status)?'disabled':''}>Test improved reply</button>`:''}
         ${item.tip&&item.status!=='REJECTED'?`<button type="button" data-reply-learning-action="revoke" data-feedback-id="${esc(item.id)}" ${replyFeedbackBusy?'disabled':''}>Reject / revoke tip</button>`:''}</div></details>
+        ${item.public_latest_case?`<button type="button" class="text-button" data-case="${esc(item.public_latest_case)}">See the latest draft using this tip →</button>`:''}
         ${item.latest_case?`<button type="button" class="text-button" data-case="${esc(item.latest_case)}">Open latest reply using this tip →</button>`:''}
         ${item.approved?`<p class="muted">Current public drafts: ${item.public_draft_provided_count||0} matched this tip, ${item.public_draft_used_count||0} confirmed using it. Confirmed public replies using it: ${item.public_posted_used_count||0}. Private support replies supplied it: ${item.support_provided_count??item.provided_count??0}. After recorded reply uses, ${item.negative_after_use||0} received dissatisfied feedback and ${item.positive_after_use||0} received positive feedback. These observations do not prove satisfaction or repair. ${item.scope_condo?'Reuse is limited to the same property.':'Reuse is limited to matching questions.'}</p>`:''}
         ${item.preview_status==='RUNNING'||item.preview_status==='QUEUED'?'<p role="status">Generating a new draft using the reviewed writing tip…</p>':''}
         ${item.preview?`<p><b>New draft using the reviewed tip · not sent</b></p><blockquote>${esc(item.preview)}</blockquote><p class="muted">${esc(item.comparison_note)}</p>`:''}
         ${item.error?`<p class="error" role="alert">${esc(item.error)}. Review the tip or retry analysis.</p>`:''}</article>`;
-    }).join('')||'<p>No dissatisfied follow-up after a published reply has been recorded yet. Check past replies, or use a test complaint to send a reply and then report Still unresolved. Luna checks the conversation and proposes a correction when the customer is dissatisfied.</p>');
+    }).join('')||'<p>No feedback is waiting for review. Check past replies for messages where a customer says the advice did not work or asks for a better explanation.</p>');
     if(markup!==replyFeedbackMarkup){
         const open=new Set([...list.querySelectorAll('[data-reply-feedback] details[open]')].map(node=>node.closest('[data-reply-feedback]').dataset.replyFeedback));
         list.innerHTML=markup;
@@ -213,7 +218,7 @@ document.addEventListener('click',async event=>{
     const button=event.target.closest('[data-reply-learning-action]');if(!button||replyFeedbackBusy)return;
     const item=(data?.reply_learning||[]).find(x=>x.id===button.dataset.feedbackId);if(!item)return;
     const row=button.closest('[data-reply-feedback]');
-    const payload={id:item.id,revision:item.revision,action:button.dataset.replyLearningAction,
+    const payload={id:item.id,revision:item.revision,action:button.dataset.replyLearningAction,draft_hash:button.dataset.draftHash,
         tip:row.querySelector('[data-feedback-tip]')?.value,confirmed:row.querySelector('[data-tip-confirm]')?.checked??false};
     replyFeedbackBusy=true;button.disabled=true;
     try{const result=await send('reply_learning_action',payload);replyFeedbackDrafts.delete(item.id);if(data)data.reply_learning=data.reply_learning.map(x=>x.id===result.id?result:x);$('replyFeedbackStatus').textContent=payload.action==='revoke'?'Writing tip revoked immediately.':'Saved. The background agent will update this feedback item.';}

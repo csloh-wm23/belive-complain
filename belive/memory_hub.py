@@ -15,7 +15,7 @@ FIELDS={
  'sop':{'id','title','text','active','verified','version','property_ref','source','document_id','policy','topics','pages','clauses','source_excerpt','reference_scope'},
  'document':{'id','sha256','filename','page_count','scope','active','issues','revision'},
  'experience':{'id','question','answer','category','sample_data','enabled','provenance'},
- 'tip':{'id','question','tip','category','sample_data','enabled','status','approved','scope_condo'},
+ 'tip':{'id','question','tip','category','sample_data','enabled','status','approved','scope_condo','after_failed_check'},
 }
 
 
@@ -26,7 +26,7 @@ def clean(kind,value):
     if kind not in FIELDS or not isinstance(value,dict) or set(value)-FIELDS[kind]:raise ValueError('Only reviewed knowledge fields can be shared')
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,100}',str(value.get('id',''))):raise ValueError('Invalid knowledge identifier')
     if len(json.dumps(value))>180000:raise ValueError('Knowledge entry too large')
-    for k in ('active','verified','enabled','approved','sample_data'):
+    for k in ('active','verified','enabled','approved','sample_data','after_failed_check'):
         if k in value and type(value[k]) is not bool:raise ValueError('Invalid knowledge state')
     if kind=='sop':
         if not isinstance(value.get('text'),str) or not 8<=len(value['text'])<=18000 or not isinstance(value.get('title'),str):raise ValueError('Invalid SOP')

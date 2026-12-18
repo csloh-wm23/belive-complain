@@ -123,10 +123,12 @@ class Service:
     def styles(self,db,shared=False,condo_id=None,*,target=None):
         from belive.relevance import sample_case,sample_target
         allow_sample=target is None or sample_target(target)
+        from belive.reply_learning import applicable
+        message=(target or {}).get('description','')
         from belive import shared_memory
         if shared_memory.enabled(self,db) and not shared:
             examples=[{'id':x['id'],'text':x['answer'],'public_question':x['question'],'verdict':'CORRECTED','sample_data':x.get('sample_data',False),'case_id':None,'at':''} for x in shared_memory.experiences(self,db,for_reuse=True)]
-            examples += [{'id':x['id'],'text':x['tip'],'public_question':x['question'],'writing_tip':True,'verdict':'CORRECTED','scope_category':None,'sample_data':x.get('sample_data',False),'case_id':None,'at':''} for x in shared_memory.tips(self,db)]
+            examples += [{'id':x['id'],'text':x['tip'],'public_question':x['question'],'writing_tip':True,'verdict':'CORRECTED','scope_category':None,'sample_data':x.get('sample_data',False),'case_id':None,'at':''} for x in shared_memory.tips(self,db) if applicable(x,message)]
             return [x for x in examples if allow_sample or not x.get('sample_data')]
         latest={}
         for f in reversed(self.store.all(db,'feedback')): latest[f['case_id']]=f
@@ -147,7 +149,7 @@ class Service:
             examples += [{'id':x['id'],'text':x['tip'],'verdict':'CORRECTED','scope_category':None,
                           'public_question':x['question'],'general_scope':x['category']=='OTHER' and not domains(x['question']),
                           'writing_tip':True,'at':x['at'],'sample_data':x.get('sample_data',False),'case_id':x['case_id']}
-                         for x in self.store.all(db,'reply_learning') if x.get('approved') and x['status']=='APPROVED' and x.get('scope_condo')==condo_id]
+                         for x in self.store.all(db,'reply_learning') if x.get('approved') and x['status']=='APPROVED' and x.get('scope_condo')==condo_id and applicable(x,message)]
         return sorted((x for x in examples if allow_sample or not x.get('sample_data')),
                       key=lambda x:x.get('at',''),reverse=True)
     def public_lessons(self,db,*,allow_sample=True):
@@ -250,8 +252,9 @@ class Service:
                 used=[c for c in public_drafts if matches(c['public_reply_preview'].get('learning_used',{}).get(field,[]))]
                 posted={(p.get('platform'),p.get('receipt_id')) for p in public_posts if p.get('receipt_id')
                         and matches(p.get('learning_used',{}).get(field,[]))}
+                latest_id=max(used,key=lambda c:c['public_reply_preview'].get('at') or '')['id'] if used else None
                 return {'public_draft_provided_count':len(supplied),'public_draft_used_count':len(used),
-                        'public_posted_used_count':len(posted),'public_latest_case':used[0]['id'] if used else None}
+                        'public_posted_used_count':len(posted),'public_latest_case':latest_id}
             for example in result['examples']+result['learning_experiences']:
                 lesson_id=example['id'].removeprefix('SHARED-')
                 same=lambda ids:any(i.removeprefix('SHARED-')==lesson_id for i in ids)
@@ -265,7 +268,19 @@ class Service:
                                whatsapp_latest_reply=delivered[0]['id'] if delivered else None)
                 example.update(public_learning_counts(example['id'],'EXPERIENCE'))
             reactions = self.store.all(db,'reply_learning')
-            result['reply_learning']=[item for item in reactions if item['status']!='OBSERVED' or item.get('signal')][:60]
+            from belive.reply_learning import reviewable_draft
+            by_case = {case['id']: case for case in result['cases']}
+            result['reply_learning'] = []
+            for item in reactions:
+                case = by_case.get(item['case_id'])
+                if case and case['public_preview_current']:
+                    draft = reviewable_draft(item, case, case['public_followups'])
+                    if draft:
+                        item['draft_review'] = {'text': draft, 'hash': digest(draft)}
+                if item['status'] != 'OBSERVED' or item.get('signal') or item.get('draft_review'):
+                    result['reply_learning'].append(item)
+                    if len(result['reply_learning']) >= 60:
+                        break
             result['feedback_reactions']={key:sum(item.get('reaction')==key for item in reactions)
                                           for key in ['DISSATISFIED','POSITIVE','NEUTRAL','UNCLEAR']}
             usages=self.store.all(db,'reply_tip_usage')

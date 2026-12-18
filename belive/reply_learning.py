@@ -69,6 +69,22 @@ def discover_whatsapp(service,db,case,inspect_reaction=False):
         seen[message['id']]=message
 
 
+def applicable(item, text):
+    # A follow-up lesson must not displace the usual first-contact advice.
+    if not (item.get('reviewed_draft') or item.get('after_failed_check')):
+        return True
+    text = (text or '').casefold().replace('’', "'")
+    tried = re.search(
+        r"\b(?:tried|attempted|reconnected|restarted|reset it|rebooted|rejoined|joined again|"
+        r"followed (?:the|your) (?:advice|steps)|after (?:trying|reconnecting|restarting|resetting|rebooting))\b"
+        r"|试过|试了|重启过|重新连接过|(?:dah|sudah) cuba", text)
+    failed = re.search(
+        r"\b(?:still|again|keeps?|continues?|persist\w*|same (?:issue|problem)|no (?:change|luck)|"
+        r"(?:didn't|did not|doesn't|does not|not) (?:work\w*|help\w*))\b"
+        r"|还是|仍然|没用|没好|masih|tak berjaya", text)
+    return bool(tried and failed)
+
+
 def matching(service,db,question,condo_id=None,*,allow_sample=True):
     from belive import automation
     from belive import shared_memory
@@ -78,10 +94,35 @@ def matching(service,db,question,condo_id=None,*,allow_sample=True):
     for item in items:
         if item.get('sample_data') and not allow_sample:continue
         if not item.get('approved') or item['status']!='APPROVED' or (not common and item.get('scope_condo')!=condo_id):continue
+        if not applicable(item,question):continue
         score=relevance.match_score(question,item['question'])
         general=not relevance.domains(item['question']) and item['category']=='OTHER' and not relevance.domains(question) and not automation.exception_reason(item['question']) and relevance.location_scope(item['question'])=='NONE'
         if score>0 or general:results.append(item)
     return results[:3]
+
+
+def reviewable_draft(item, case, followups):
+    # A calm response can still report a failed check. Keep tone and outcome separate.
+    from belive.automation import unresolved
+    if (item.get('status') != 'OBSERVED' or item.get('reaction') not in {'NEUTRAL', 'UNCLEAR'}
+            or item.get('source_kind') != 'PUBLIC_PLATFORM_REACTION'
+            or item.get('feedback_attribution') != 'EXPLICIT_PUBLIC_REPLY_PARENT'
+            or item.get('cause') not in {'COMMUNICATION', 'UNCLEAR'}
+            or not unresolved(item.get('customer_feedback', ''))
+            or not case or case.get('id') != item['case_id'] or not followups
+            or case.get('status') not in {'HUMAN_REVIEW', 'IN_PROGRESS'}
+            or case.get('severity') in {'HIGH', 'CRITICAL'}):
+        return None
+    latest = followups[-1]
+    check = case.get('public_followup_assessment') or {}
+    draft = (case.get('public_reply_preview') or {}).get('text')
+    if (latest['id'] == item.get('public_followup_id')
+            and latest.get('version') == item.get('public_followup_version')
+            and latest.get('source_version') == item.get('public_followup_source_version')
+            and check.get('status') == 'COMPLETED' and check.get('followup_id') == latest['id']
+            and draft):
+        return draft
+    return None
 
 
 def command(service,db,name,p):
@@ -94,9 +135,21 @@ def command(service,db,name,p):
     action=p.get('action')
     if action=='analyse':
         require(not item.get('approved'),'Revoke an approved tip before reanalysing it')
+        item.pop('reviewed_draft', None)
         item.update(status='PENDING',error='')
-    elif action=='approve':
-        require(item['status']=='PROPOSED','Analyse the customer feedback before approving a tip')
+    elif action in {'approve', 'approve_draft_tip'}:
+        if action == 'approve_draft_tip':
+            from belive import public_learning
+            case = service.store.get(db, 'case', item['case_id'])
+            followups = service.public_followups(db, case['id'])
+            draft = reviewable_draft(item, case, followups)
+            require(draft and digest(draft) == p.get('draft_hash')
+                    and public_learning.current(service, db, case, followups),
+                    'Refresh and review the current draft for this unresolved follow-up.')
+            # Keep the approved example local. Only the reviewed general tip can be reused.
+            item['reviewed_draft'] = draft
+        else:
+            require(item['status']=='PROPOSED','Analyse the customer feedback before approving a tip')
         require(p.get('confirmed') is True,'Review this as reusable writing advice with no private facts or unverified promises')
         tip=bounded(p.get('tip'),8,1000)
         require(not re.search(r'\[(?:email|number) removed\]|password|\botp\b|bank account|guarantee|we (?:have |will )(?:repaired|refunded)|密码',tip,re.I),'Use general writing advice; exclude private facts, secrets and promises')
@@ -156,6 +209,8 @@ def execute(service,item_id):
         current.pop('error_type',None)
         if error:
             if testing:current['preview_status']='FAILED'
+            elif approving and current.pop('reviewed_draft', None):
+                current.update(status='OBSERVED', approved=False, tip='')
             else:current.update(status='PROPOSED' if approving else 'FAILED',approved=False)
             current['error']=error
             current['error_type']=error_type

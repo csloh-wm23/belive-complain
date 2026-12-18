@@ -158,6 +158,7 @@ def exports(service,db):
         question=', '.join(labels[t] for t in topics)+' support communication' if topics else 'General support communication'
         value={'id':x['id'],'question':question,'tip':x['tip'] if active else '', 'category':x['category'],
             'sample_data':x.get('sample_data',False),'scope_condo':None,'enabled':active,'approved':active,'status':'APPROVED' if active else 'REJECTED'}
+        if x.get('reviewed_draft'):value['after_failed_check']=True
         result[key]=('tip',value)
     return result
 

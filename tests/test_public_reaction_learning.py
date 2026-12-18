@@ -200,6 +200,112 @@ class PublicReactionTests(unittest.TestCase):
              'platform_root_id':'70001','source_created_at':self.created,'public_url':'https://www.threads.net/@fixture_tenant/post/FixtureA1'}
         return source,row
 
+    def observed_threads_draft(self,reaction='NEUTRAL',cause='UNCLEAR'):
+        from belive import public_learning,public_preview,public_followup_jobs
+        from belive.store import digest,now
+        source,row=self.threads_fixture()
+        row['text']='I tried it already, but it is still not working.'
+        self.s.ai.reaction=reaction;self.s.ai.cause=cause
+        self.record(row,source)
+        item=self.rows('reply_learning')[0]
+        reply_learning.execute(self.s,item['id'])
+        item=self.rows('reply_learning')[0]
+        self.assertEqual((item['status'],item['feedback_attribution']),('OBSERVED','EXPLICIT_PUBLIC_REPLY_PARENT'))
+        with self.s.store.connect() as db:
+            case=self.s.store.get(db,'case',item['case_id'])
+            fingerprint,followups=public_followup_jobs._inputs(self.s,db,case)
+            case.update(status='HUMAN_REVIEW',severity='MEDIUM',handoff=True,
+                public_followup_assessment_pending=False,
+                public_followup_assessment={'status':'COMPLETED','followup_id':item['public_followup_id'],
+                                            'input_fingerprint':fingerprint,'finished_at':now()})
+            case['analysis'].update(severity='MEDIUM',category=case['category'],requires_human=True)
+            draft='Thanks for trying that. Does the washer display an error code now?'
+            case['public_reply_preview']=dict(text=draft,agent='Public Reply Preview Agent',at=now(),
+                format_version=public_preview.VERSION,source_version=case['source_versions'][-1],
+                input_fingerprint=public_preview.fingerprint(public_preview.context(case,followups)),
+                learning_sources=[],learning_provided=public_learning.provided([]),learning_used=public_learning.unused(),
+                learning_fingerprint=public_learning.fingerprint([]))
+            self.s.store.put(db,'case',case)
+            self.assertTrue(public_learning.current(self.s,db,case))
+        tip='Acknowledge checks already tried. Ask for a new observation instead of repeating the same instructions.'
+        return item,case,dict(confirmed=True,draft_hash=digest(draft),tip=tip)
+
+    def test_neutral_public_followup_allows_only_a_reviewed_general_tip(self):
+        from belive import public_learning,shared_memory
+        item,case,payload=self.observed_threads_draft()
+        attempts=self.rows('public_reply_attempt')
+        queued=self.command('approve_draft_tip',**payload)
+        self.assertEqual(queued['status'],'APPROVAL_QUEUED');self.assertFalse(queued['approved'])
+        self.assertEqual(queued['reviewed_draft'],case['public_reply_preview']['text'])
+        with self.s.store.connect() as db:self.assertEqual(reply_learning.matching(self.s,db,case['description']),[])
+        with patch.object(self.s.ai,'review_writing_tip',return_value=True) as review:
+            reply_learning.execute(self.s,item['id'])
+        review.assert_called_once_with(payload['tip'])
+        approved=self.rows('reply_learning')[0]
+        self.assertTrue(approved['approved']);self.assertEqual(approved['status'],'APPROVED')
+        for key in ('reaction','tone','cause','signal','reply','customer_feedback','public_reply_receipt_id'):
+            self.assertEqual(approved[key],item[key],key)
+        with self.s.store.connect() as db:
+            self.assertEqual(self.s.store.get(db,'case',case['id']),case)
+            self.assertEqual(self.s.public_lessons(db),{})
+            exported=shared_memory.exports(self.s,db)['tip:'+item['id']][1]
+            self.assertEqual(exported['tip'],payload['tip'])
+            self.assertNotIn('reviewed_draft',exported)
+            self.assertNotIn(approved['reviewed_draft'],str(exported))
+            self.assertIs(exported['after_failed_check'],True)
+            later=self.seed_case(db,'LATER','THREADS','80022','My shared washer stopped during the wash cycle.')
+            self.assertEqual(public_learning.select(self.s,db,later),[])
+            self.assertFalse(any(x.get('writing_tip') for x in self.s.styles(db,target=later)))
+            later['description']='The shared washer still stops after restarting it.'
+            self.assertTrue(any(x.get('writing_tip') for x in self.s.styles(db,target=later)))
+            self.assertEqual([x['id'] for x in public_learning.select(self.s,db,later)],[item['id']])
+        self.assertEqual(self.rows('public_reply_attempt'),attempts)
+        self.command('revoke')
+        with self.s.store.connect() as db:self.assertEqual(public_learning.select(self.s,db,later),[])
+
+    def test_shared_followup_tip_requires_an_unsuccessful_attempt(self):
+        from belive.memory_hub import clean
+        tip=clean('tip',dict(id='approved',tip='Recognise the failed check.',after_failed_check=True))
+        with self.assertRaises(ValueError):clean('tip',{**tip,'after_failed_check':'no'})
+        for question in ('My phone drops Wi-Fi. What checks can I try?', 'My Wi-Fi is not working.',
+                         'I restarted it and everything works now.'):
+            self.assertFalse(reply_learning.applicable(tip,question))
+            self.assertTrue(reply_learning.applicable({},question))
+        for question in ('I tried that but it didn’t help.', 'I reconnected but the problem persists.',
+                         'It still drops after I joined again.', '我已经试过，还是不行。'):
+            self.assertTrue(reply_learning.applicable(tip,question))
+
+    def test_staff_draft_tip_safety_rejection_does_not_claim_dissatisfaction(self):
+        item,case,payload=self.observed_threads_draft('UNCLEAR')
+        self.command('approve_draft_tip',**payload)
+        self.s.ai.safe=False;reply_learning.execute(self.s,item['id'])
+        saved=self.rows('reply_learning')[0]
+        self.assertEqual((saved['status'],saved['reaction']),('OBSERVED','UNCLEAR'))
+        self.assertFalse(saved['approved']);self.assertFalse(saved['signal'])
+        with self.s.store.connect() as db:self.assertEqual(reply_learning.matching(self.s,db,case['description']),[])
+
+    def test_staff_draft_tip_requires_confirmation_current_preview_and_latest_assessment(self):
+        item,case,payload=self.observed_threads_draft()
+        for change in ({'confirmed':False},{'draft_hash':'0'*64},{'tip':'Ask for the customer password.'}):
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                self.command('approve_draft_tip',**{**payload,**change})
+        for change in ({'public_followup_assessment_pending':True},
+                       {'public_followup_assessment':{**case['public_followup_assessment'],'followup_id':'old'}},
+                       {'public_reply_preview':{**case['public_reply_preview'],'input_fingerprint':'old'}},
+                       {'public_reply_preview':{**case['public_reply_preview'],'text':'A different draft.'}}):
+            with self.s.store.connect() as db:self.s.store.put(db,'case',{**case,**change})
+            with self.subTest(fields=list(change)),self.assertRaises(ValueError):
+                self.command('approve_draft_tip',**payload)
+        self.assertEqual(self.rows('reply_learning')[0],item)
+
+    def test_staff_draft_tip_cannot_turn_service_work_into_a_wording_lesson(self):
+        _,_,payload=self.observed_threads_draft(cause='SERVICE_ACTION')
+        with self.assertRaises(ValueError):self.command('approve_draft_tip',**payload)
+
+    def test_staff_draft_tip_cannot_turn_positive_feedback_into_a_correction(self):
+        _,_,payload=self.observed_threads_draft('POSITIVE')
+        with self.assertRaises(ValueError):self.command('approve_draft_tip',**payload)
+
     def test_threads_verified_reaction_has_the_same_exact_receipt_and_lineage_rules(self):
         source,row=self.threads_fixture()
         with self.s.store.connect() as db:public_followups.record(self.s,db,source,row)
