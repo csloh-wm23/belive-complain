@@ -10,6 +10,17 @@ class CompletionTests(unittest.TestCase):
     waiting=fixtures.IssueTests.waiting;guidance=fixtures.IssueTests.guidance
     def finish(self,r,**extra):
         return self.cmd('wa_staff_complete',thread_id=r['thread_id'],request_id=r['id'],request_revision=r['revision'],outcome='TEST_COMPLETED',note='Authorised fictional test completed; no actual repair occurred.',confirmed=True,**extra)
+    def test_finished_request_keeps_original_after_customer_starts_a_new_case(self):
+        intake,request=self.waiting();self.finish(request)
+        with self.s.store.connect() as db:
+            case=self.s.store.get(db,'case',intake['case_id']);case['status']='CLOSED';self.s.store.put(db,'case',case)
+        current=self.incoming('A new enquiry in the same chat.')
+        other=self.incoming('An unrelated private question.',customer='history-other-customer')
+        self.assertNotEqual(current['case_id'],intake['case_id'])
+        with self.s.store.connect() as db:
+            thread=next(x for x in wa.snapshot(self.s,db)['threads'] if x['id']==intake['thread_id'])
+        self.assertIn(request['origin_message_id'],[m['id'] for m in thread['request_originals']])
+        self.assertTrue(all(m['case_id']==intake['case_id'] for m in thread['request_originals']))
     def test_finishes_only_selected_issue_and_cancels_its_unsent_notice(self):
         _,a=self.waiting();_,b=self.waiting('The shared washer needs inspection.','Confirm inspection arrangements.')
         before={k:len(self.rows(k)) for k in ('feedback','reply_learning')}

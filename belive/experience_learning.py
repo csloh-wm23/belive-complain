@@ -25,11 +25,12 @@ def experiences(service,db):
         category=case['category']
         if category=='OTHER':
             topics=relevance.domains(question)
-            mapping={'wifi':'WIFI','water_pressure':'UTILITIES','air_conditioning':'MAINTENANCE','refrigerator':'MAINTENANCE','washer':'MAINTENANCE','cleaning':'CLEANING','access':'ACCESS','billing':'BILLING','rules':'HOUSE_RULES'}
+            mapping={'wifi':'WIFI','water_pressure':'UTILITIES','air_conditioning':'MAINTENANCE','refrigerator':'MAINTENANCE','washer':'MAINTENANCE','cleaning':'CLEANING','access':'ACCESS','door_hardware':'ACCESS','billing':'BILLING','rules':'HOUSE_RULES'}
             category=next((mapping[topic] for topic in sorted(topics) if topic in mapping),'OTHER')
-        result.append({'id':key,'question':question,'answer':answer,'case_id':case['id'],
+        from belive.learning_languages import project
+        result.append(project(service,db,{'id':key,'question':question,'answer':answer,'case_id':case['id'],
                        'category':category,'sample_data':relevance.sample_case(case),
-                       'provenance':'Sample / test complaint experience' if relevance.sample_case(case) else 'Staff-approved complaint experience'})
+                       'provenance':'Sample / test complaint experience' if relevance.sample_case(case) else 'Staff-approved complaint experience'}))
     return result
 
 
@@ -44,8 +45,9 @@ def command(service,db,name,p):
         require(not risk(question),'Use Complaints for immediate safety risks; this comparison never contacts staff or customers')
         candidates=experiences(service,db)
         requested=p.get('experience_id')
-        relevant=[x for x in candidates if relevance.match_score(question,x['question'])>0]
-        relevant.sort(key=lambda x:relevance.match_score(question,x['question']),reverse=True)
+        from belive.learning_languages import score
+        relevant=[x for x in candidates if score(question,x)>0]
+        relevant.sort(key=lambda x:score(question,x),reverse=True)
         if requested:
             selected=next((x for x in relevant if x['id']==requested),None)
             require(selected is not None,'That approved experience does not match this question. Select a relevant lesson or change the question.')

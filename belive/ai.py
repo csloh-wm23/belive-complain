@@ -53,6 +53,7 @@ class AgentFailure(ValueError):
 
 class SupportAI:
     checks_feedback_reactions = True
+    supports_experience_translations = True
     def __init__(self,settings,home): self.settings,self.home=settings,Path(home);self.execution_observer=None
     def readiness(self):
         if hosted_ai.uses_direct_api(self.settings):

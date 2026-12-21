@@ -70,11 +70,10 @@ def experiences(service,db,*,for_reuse=False):
             and case.get('status')=='CLOSED' and case.get('closure_reason')!='CUSTOMER_INACTIVE'
             and case.get('category')==item.get('category')
             and sample_case(case)==bool(item.get('sample_data')))
-        # A cached record can still be shown as history when its local source
-        # changed. Only remote-only or still-approved local records may be reused.
         if for_reuse and local and not current:continue
-        result.append({**item,'id':'SHARED-'+item['id'],'case_id':case['id'] if current else None,
-            'provenance':'Shared approved experience'+(' · SAMPLE / TEST' if item.get('sample_data') else '')})
+        from belive.learning_languages import project
+        result.append(project(service,db,{**item,'id':'SHARED-'+item['id'],'case_id':case['id'] if current else None,
+            'provenance':'Shared approved experience'+(' · SAMPLE / TEST' if item.get('sample_data') else '')}))
     return result
 
 
@@ -146,6 +145,10 @@ def exports(service,db):
         from belive.relevance import sample_case
         value={'id':x['id'],'question':x.get('public_question',''),'answer':x.get('text','') if active else '',
             'category':c.get('category','OTHER'),'sample_data':sample_case(c),'enabled':active,'provenance':'Staff-approved general complaint experience'}
+        if active:
+            from belive.learning_languages import project
+            projected=project(service,db,value)
+            value.update({k:projected[k] for k in ('translations','translation_source_hash') if k in projected})
         result[key]=('experience',value)
     for x in service.store.all(db,'reply_learning'):
         if x.get('scope_condo') is not None:continue
@@ -154,7 +157,7 @@ def exports(service,db):
         if not active and not bound:continue
         from belive.relevance import domains
         topics=sorted(domains(x['question']))
-        labels={'wifi':'Wi-Fi connectivity','air_conditioning':'Air conditioning','refrigerator':'Refrigerator','water_pressure':'Water pressure','parcel':'Parcel delivery','washer':'Washing machine','cleaning':'Cleaning','access':'Access and keys','billing':'Billing','rules':'House rules','tracking':'Complaint tracking'}
+        labels={'wifi':'Wi-Fi connectivity','air_conditioning':'Air conditioning','refrigerator':'Refrigerator','water_pressure':'Water pressure','parcel':'Parcel delivery','washer':'Washing machine','cleaning':'Cleaning','access':'Access and keys','door_hardware':'Door handles and locks','billing':'Billing','rules':'House rules','tracking':'Complaint tracking'}
         question=', '.join(labels[t] for t in topics)+' support communication' if topics else 'General support communication'
         value={'id':x['id'],'question':question,'tip':x['tip'] if active else '', 'category':x['category'],
             'sample_data':x.get('sample_data',False),'scope_condo':None,'enabled':active,'approved':active,'status':'APPROVED' if active else 'REJECTED'}

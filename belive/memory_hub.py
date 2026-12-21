@@ -14,7 +14,7 @@ from belive.store import now
 FIELDS={
  'sop':{'id','title','text','active','verified','version','property_ref','source','document_id','policy','topics','pages','clauses','source_excerpt','reference_scope'},
  'document':{'id','sha256','filename','page_count','scope','active','issues','revision'},
- 'experience':{'id','question','answer','category','sample_data','enabled','provenance'},
+ 'experience':{'id','question','answer','category','sample_data','enabled','provenance','translations','translation_source_hash'},
  'tip':{'id','question','tip','category','sample_data','enabled','status','approved','scope_condo','after_failed_check'},
 }
 
@@ -32,6 +32,9 @@ def clean(kind,value):
         if not isinstance(value.get('text'),str) or not 8<=len(value['text'])<=18000 or not isinstance(value.get('title'),str):raise ValueError('Invalid SOP')
         if value.get('policy') not in {None,'GENERAL_GUIDANCE','STAFF_DECISION','CONFLICT_REVIEW'}:raise ValueError('Invalid SOP policy')
     if kind=='experience' and (not isinstance(value.get('question'),str) or not isinstance(value.get('answer'),str)):raise ValueError('Invalid approved experience')
+    if kind=='experience' and ('translations' in value or 'translation_source_hash' in value):
+        from belive.learning_languages import validate
+        if not validate(value):raise ValueError('Incomplete translated experience')
     if kind=='tip' and (value.get('scope_condo') is not None or not isinstance(value.get('tip'),str)):raise ValueError('Only general approved writing tips are shared')
     if kind=='tip' and value.get('enabled') and (value.get('approved') is not True or value.get('status')!='APPROVED' or not 8<=len(value['tip'])<=1000):raise ValueError('Only reviewed and approved writing tips can be enabled')
     if kind=='experience' and value.get('enabled') and (not 5<=len(value['question'])<=1000 or not 8<=len(value['answer'])<=3000):raise ValueError('Use a reviewed general question and customer-facing answer')

@@ -257,6 +257,9 @@ class Service:
                         'public_posted_used_count':len(posted),'public_latest_case':latest_id}
             for example in result['examples']+result['learning_experiences']:
                 lesson_id=example['id'].removeprefix('SHARED-')
+                translated=next((x for x in result['learning_experiences'] if x['id'].removeprefix('SHARED-')==lesson_id),None)
+                if translated:
+                    example.update({k:translated[k] for k in ('translations','translation_source_hash','translation_status') if k in translated})
                 same=lambda ids:any(i.removeprefix('SHARED-')==lesson_id for i in ids)
                 provided=[o for o in wa_outputs if same(o.get('learning_provided',{}).get('experience_ids',[]))]
                 cited=[o for o in wa_outputs if o.get('staff_draft') is None and same(o.get('experience_ids',[]))]

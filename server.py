@@ -152,8 +152,16 @@ class Tasks:
         return self.start('reply-feedback-'+item_id,run)
     def memory_pending(self):
         from belive import shared_memory
+        self.pending_experience_translations()
         with self.service.store.connect() as db:active=shared_memory.enabled(self.service,db)
         if active:return self.start('shared-memory-sync',lambda:shared_memory.sync(self.service))
+    def pending_experience_translations(self):
+        from belive import learning_languages
+        if not getattr(self.service.ai,'supports_experience_translations',False):return
+        if not getattr(self.service.settings,'agent_engine',None)=='hermes':return
+        if not getattr(self.service.settings,'llm_api_key',''):return
+        ids=learning_languages.pending(self.service)
+        if ids:return self.start('experience-translations',lambda:learning_languages.execute(self.service,ids[0]))
     def pending_reply_feedback(self,case_id=None):
         if not hasattr(self.service.ai,'reply_improvement'):return
         with self.service.store.connect() as db:

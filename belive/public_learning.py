@@ -50,7 +50,8 @@ def select(service, db, case, followups=()):
     candidates = []
     if not urgent:
         for item in experiences(service, db):
-            score = relevance.match_score(question, item['question'])
+            from belive.learning_languages import score as experience_score
+            score = experience_score(question, item)
             if (score <= 0 or item.get('category') != case.get('category')
                     or (item.get('sample_data') and not sample)
                     or not _scope(question, item['question']) or not _clean(item['question'], 1000)

@@ -16,6 +16,7 @@ from belive.store import bounded,digest,now
 from belive.connectors import NoRedirect,request_json
 from belive.conversations import post
 from belive import whatsapp_ai
+from belive.learning_languages import prompt as learning_prompt
 
 PREFIX='BELIVE_WHATSAPP_'
 MAX_IMAGE=5*1024*1024
@@ -281,13 +282,20 @@ def sop(service,db,thread):
 
 def _local_learning_versions(tips,lessons):
     from belive.memory_hub import fingerprint
-    tip_fields=('id','question','tip','category','scope_condo','revision','approved','status','sample_data')
-    lesson_fields=('id','question','answer','category','sample_data')
+    tip_fields=('id','question','tip','category','scope_condo','revision','approved','status','sample_data','after_failed_check')
+    lesson_fields=('id','question','answer','category','sample_data','translations','translation_source_hash')
     return ({'tip:'+x['id']:fingerprint({k:x.get(k) for k in tip_fields}) for x in tips}
             | {'experience:'+x['id']:fingerprint({k:x.get(k) for k in lesson_fields}) for x in lessons})
 
 
-def _local_learning_stale(service,db,versions,*,simulated):
+def _experience_allowed(item,*,simulated,approved_demo_scopes=()):
+    if simulated or not item.get('sample_data'):return True
+    from belive.relevance import demo_scopes
+    required=demo_scopes(item['question'])
+    return bool(required) and required.issubset(set(approved_demo_scopes))
+
+
+def _local_learning_stale(service,db,versions,*,simulated,approved_demo_scopes=()):
     if not versions:return False
     from belive import shared_memory
     from belive.experience_learning import experiences
@@ -296,21 +304,21 @@ def _local_learning_stale(service,db,versions,*,simulated):
     candidates=shared_memory.tips(service,db) if shared_memory.enabled(service,db) else service.store.all(db,'reply_learning')
     tips=[x for x in candidates if (simulated or not x.get('sample_data')) and x.get('approved') and x['status']=='APPROVED' and x.get('scope_condo') is None
           and approved(service,db,x['id'],'WRITING_TIP',x['tip'],metadata=x)]
-    lessons=[x for x in experiences(service,db) if (simulated or not x.get('sample_data'))
+    lessons=[x for x in experiences(service,db) if _experience_allowed(x,simulated=simulated,approved_demo_scopes=approved_demo_scopes)
              and approved(service,db,x['id'],'EXPERIENCE',x['answer'],x['question'],x)]
     current=_local_learning_versions(tips,lessons)
     return any(current.get(key)!=version for key,version in versions.items())
 
 
-def _approved_learning(service,db,question,*,simulated):
+def _approved_learning(service,db,question,*,simulated,approved_demo_scopes=()):
     from belive.reply_learning import matching
     from belive.experience_learning import experiences
-    from belive.relevance import match_score
+    from belive.learning_languages import score
     from belive.approved_learning import current
     tips=[x for x in matching(service,db,question,allow_sample=simulated) if current(service,db,x['id'],'WRITING_TIP',x['tip'],metadata=x)]
-    lessons=[x for x in experiences(service,db) if (simulated or not x.get('sample_data')) and match_score(question,x['question'])>0
+    lessons=[x for x in experiences(service,db) if _experience_allowed(x,simulated=simulated,approved_demo_scopes=approved_demo_scopes) and score(question,x)>0
              and current(service,db,x['id'],'EXPERIENCE',x['answer'],x['question'],x)]
-    return tips,sorted(lessons,key=lambda x:match_score(question,x['question']),reverse=True)[:3]
+    return tips,sorted(lessons,key=lambda x:score(question,x),reverse=True)[:3]
 
 
 def process_thread(service,tid):
@@ -368,7 +376,7 @@ def _process_thread(service,tid):
         memory_ready=urgent or social_only or not sharing or shared_memory.sync(service).get('status')=='ONLINE'
         with service.lock,service.store.connect() as db:
             knowledge=[] if urgent else sop(service,db,thread)
-            tips,lessons=([],[]) if urgent or social_only else _approved_learning(service,db,question,simulated=thread['simulated'])
+            tips,lessons=([],[]) if urgent or social_only else _approved_learning(service,db,question,simulated=thread['simulated'],approved_demo_scopes=thread.get('approved_demo_scopes',[]))
             shared_snapshot={x['key']:x['revision'] for x in service.store.all(db,'memory_record')} if sharing and not urgent and not social_only else {}
             local_learning_versions=_local_learning_versions(tips,lessons) if not urgent and not social_only else {}
             from belive.routing import settings as routing_settings
@@ -382,7 +390,7 @@ def _process_thread(service,tid):
         steps=['Greeting-only eligibility checked; no unresolved support issue'] if social_only else ['Relevant company SOP retrieved'] if selected else []
         context={'conversation':[{'role':x['direction'],'text':x['text'],'photo':x.get('vision'),'message_id':x['id'],'reply_to_message_id':x.get('reply_to_message_id'),'photo_context_message_id':x.get('photo_context_message_id')} for x in messages],
             'sop':evidence(selected),'sop_lookup_uncertain':lookup_uncertain,
-            'approved_experiences':[{k:x[k] for k in ('id','question','answer','sample_data')} for x in lessons],
+            'approved_experiences':[learning_prompt(x,question) for x in lessons],
             'latest_sender':'STAFF_INTERNAL' if target else focused.get('direction',''),
             'current_message':{'message_id':focused.get('id'),'role':focused.get('direction',''),'text':focused.get('text',''),'quoted_text':focused_quote.get('text') if focused_quote else None,'quoted_request_id':focused_quote.get('request_id') if focused_quote else None},
             'target_request':{'id':target['id'],'question':target['question'],'original_message':original['text']} if target and original else None,
@@ -446,10 +454,10 @@ def _process_thread(service,tid):
                 # Terse follow-ups can refer to a relevant earlier approved experience.
                 learning_query=whatsapp_progress.learning_question(question,context)
                 with service.lock,service.store.connect() as db:
-                    tips,lessons=_approved_learning(service,db,learning_query,simulated=thread['simulated'])
+                    tips,lessons=_approved_learning(service,db,learning_query,simulated=thread['simulated'],approved_demo_scopes=thread.get('approved_demo_scopes',[]))
                     learning_snapshot={x['key']:x['revision'] for x in service.store.all(db,'memory_record')} if sharing else {}
                 context['reviewed_writing_tips']=[{'id':x['id'],'tip':x['tip']} for x in tips]
-                context['approved_experiences']=[{k:x[k] for k in ('id','question','answer','sample_data')} for x in lessons]
+                context['approved_experiences']=[learning_prompt(x,learning_query) for x in lessons]
                 local_learning_versions=_local_learning_versions(tips,lessons)
                 used_shared|={('tip:'+x['id'].removeprefix('SHARED-')) for x in tips}|{('experience:'+x['id'].removeprefix('SHARED-')) for x in lessons}
                 shared_revisions={k:shared_snapshot[k] for k in used_shared if k in shared_snapshot}
@@ -535,7 +543,7 @@ def _process_thread(service,tid):
             record_changed=customer_record is not None and customer_facts(service,db,current)!=customer_record
             live_requests={r['id']:r for r in service.store.all(db,'wa_staff')}
             staff_context_changed=any(r['id'] not in live_requests or live_requests[r['id']].get('revision',0)!=r.get('revision',0) for r in requests)
-            if staff_context_changed or record_changed or current['revision']!=revision or service.store.get(db,'case',current['case_id'])['revision']!=case_revision or (not urgent and not social_only and sop(service,db,current)!=knowledge) or any(live_shared.get(k)!=v for k,v in shared_revisions.items()) or (not urgent and _local_learning_stale(service,db,local_learning_versions,simulated=current['simulated'])):
+            if staff_context_changed or record_changed or current['revision']!=revision or service.store.get(db,'case',current['case_id'])['revision']!=case_revision or (not urgent and not social_only and sop(service,db,current)!=knowledge) or any(live_shared.get(k)!=v for k,v in shared_revisions.items()) or (not urgent and _local_learning_stale(service,db,local_learning_versions,simulated=current['simulated'],approved_demo_scopes=current.get('approved_demo_scopes',[]))):
                 saved_turn['status']='SUPERSEDED';service.store.put(db,'wa_turn',saved_turn)
                 if not any(x['thread_id']==tid and x['status']=='PENDING' and x.get('request_id')==turn.get('request_id') for x in service.store.all(db,'wa_turn')):
                     retry={**turn,'id':'WAT-'+secrets.token_hex(12),'status':'PENDING','at':now()};service.store.put(db,'wa_turn',retry)
@@ -647,7 +655,7 @@ def deliver(service,out_id):
             # Older queued replies had only a shared revision, not a local approval fingerprint.
             unverified=any(kind+':'+key not in versions for kind in ('tip','experience')
                            for key in supplied.get(kind+'_ids',[]))
-            stale=stale or unverified or _local_learning_stale(service,db,versions,simulated=thread['simulated'])
+            stale=stale or unverified or _local_learning_stale(service,db,versions,simulated=thread['simulated'],approved_demo_scopes=thread.get('approved_demo_scopes',[]))
         if not urgent_ack and out.get('customer_record_facts'):
             from belive.customer_directory import facts
             stale=stale or facts(service,db,thread)!=out['customer_record_facts']
@@ -799,7 +807,7 @@ def snapshot(service,db):
         copy['staff_requests']=[x for x in service.store.all(db,'wa_staff') if x['thread_id']==thread['id']]
         notices={n['id']:n for n in service.store.all(db,'outbox')}
         copy['staff_requests']=[{**r,'notification':{k:notices.get(r.get('notification_id'),{}).get(k) for k in ('kind','target','status')}} for r in copy['staff_requests']]
-        origin_ids={r.get('origin_message_id') for r in copy['staff_requests'] if r['case_id']==thread['case_id']}
+        origin_ids={r.get('origin_message_id') for r in copy['staff_requests']}
         copy['request_originals']=[{k:m.get(k) for k in ('id','text','kind','at','case_id','direction')} for m in messages if m['thread_id']==thread['id'] and m['id'] in origin_ids]
         from belive.support_progress import snapshot as progress_snapshot
         from belive.maintenance_queue import view as maintenance_view

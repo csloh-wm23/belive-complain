@@ -21,6 +21,7 @@ DOMAINS = {
     'washer':r'wash(?:ing)? machine|washer|laundry|洗衣',
     'cleaning':r'clean|dirty|hygiene|spill|清洁|打扫',
     'access':r'entrance|lobby door|access|key|门禁|钥匙',
+    'door_hardware':r'\bdoor[ -]?(?:handle|knob|latch|lock)\b|\b(?:handle|knob|latch|lock)\s+(?:on|of)\s+(?:the\s+)?door\b|门把手|门柄|门锁|门闩|锁舌|门.{0,5}(?:关不牢|关不紧|锁不牢|锁不上|扣不住)|\b(?:pemegang|tombol|selak|kunci)\s+pintu\b|\bpintu\s+(?:tak|tidak)\s+(?:boleh\s+)?(?:dikunci|rapat)\b',
     'billing':r'bill|charge|payment|账单|付款',
     'rules':r'house rules|pets?|visitors?|polic(?:y|ies)|规定|宠物',
     'tracking':r'track|complaint (?:code|id)|追踪|投诉编号',
@@ -31,7 +32,13 @@ def domains(text):
     return {key for key,pattern in DOMAINS.items() if re.search(pattern,text,re.I)}
 
 
+def demo_scopes(text):
+    return {x.upper() for x in re.findall(r'(?<![A-Z0-9_-])DEMO-[A-Z0-9]+(?:-[A-Z0-9]+)*(?![A-Z0-9_-])',text,re.I)}
+
+
 def match_score(question,experience_question):
+    # A fictional property's operating instructions must not become general policy.
+    if not demo_scopes(experience_question).issubset(demo_scopes(question)):return 0
     normalize=lambda s:' '.join(re.findall(r'\w+',s.casefold()))
     if normalize(question)==normalize(experience_question):return 10
     wanted,available=domains(question),domains(experience_question)
@@ -40,7 +47,11 @@ def match_score(question,experience_question):
     stop={'what','which','when','where','how','should','would','could','please','include','details','information','report','reporting','complaint','problem','issue','help','support','the','and','for','with','have','this','that','your','can','you','not','need','know','message'}
     words=lambda s:set(re.findall(r'[a-z]{3,}',s.lower()))-stop
     common=words(question)&words(experience_question)
-    return len(common) if len(common)>=2 else 0
+    if len(common)>=2:return len(common)
+    generic={'如何','报修','记录','资料','提供','需要','应该','可以','请问','问题','处理','什么','怎么','帮忙'}
+    grams=lambda s:{run[i:i+2] for run in re.findall(r'[\u4e00-\u9fff]+',s) for i in range(len(run)-1)}-generic
+    shared=grams(question)&grams(experience_question)
+    return len(shared) if len(shared)>=2 else 0
 
 
 def select(question,lessons,limit=2):
@@ -50,7 +61,7 @@ def select(question,lessons,limit=2):
 
 def location_scope(text):
     if re.search(r'\b(?:my|our|this) (?:building|property|residence).{0,45}(?:polic|rule|pet|visitor)|(?:pets?|visitors?).{0,35}(?:my|our|this) (?:building|property)|我.{0,10}(?:公寓|大楼).{0,15}(?:规定|宠物)',text,re.I):return 'PROPERTY'
-    if domains(text)&{'air_conditioning','refrigerator','water_pressure','washer','cleaning','access'}:
+    if domains(text)&{'air_conditioning','refrigerator','water_pressure','washer','cleaning','access','door_hardware'}:
         return 'AFFECTED_AREA'
     if re.search(r'noise|loud music|shouting|bising|噪音|吵闹',text,re.I) and re.search(r'corridor|shared|communal|common area|neighbou?r|hallway|走廊|公共|邻居',text,re.I):
         return 'AFFECTED_AREA'
